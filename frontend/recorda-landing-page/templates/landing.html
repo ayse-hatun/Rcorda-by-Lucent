@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+{% block body %}
+<header class="nav"><div class="container d-flex align-items-center justify-content-between">
+  <a class="brand" href="/" aria-label="Recorda home"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 8h10M6 11h10M6 14h5" stroke="currentColor" stroke-width="2"/></svg>Recorda</a>
+  <nav class="d-none d-md-flex gap-4"><a href="#problem">The problem</a><a href="#flow">How it works</a><a href="#exceptions">Exceptions</a><a href="#trust">Trust</a></nav>
+  <div class="d-flex align-items-center gap-2">
+    <a class="btn btn-line d-none d-md-inline-flex" href="{{ app_url }}">Open workspace</a>
+    <a class="btn btn-ink" href="#access">Get early access</a>
+  </div>
+</div></header>
+
+<main id="main">
+<section class="hero"><div class="container">
+  <h1>One record trail.<br>Clear decisions.</h1>
+  <p class="lede">Recorda reads your purchase orders, delivery challans, goods receipts and invoices, lines them up, and shows exactly where they disagree. Before anyone pays.</p>
+  <div class="d-flex flex-wrap gap-3 mb-5"><a class="btn btn-cobalt" href="{{ app_url }}">Open the workspace</a><a class="btn btn-line" href="#demo">Try a reconciliation</a></div>
+
+  <div class="bench" id="demo">
+    <div class="bench-head">
+      <p class="m-0">Same order, three ways it goes wrong. Pick one.</p>
+      <div class="tabs" role="group" aria-label="Scenario">
+      {% for key, label in scen %}
+        <button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}" hx-get="/demo/{{ key }}" hx-target="#trail" hx-swap="innerHTML">{{ label }}</button>
+      {% endfor %}
+      </div>
+    </div>
+    <div id="trail" aria-live="polite">{% include "partials/trail.html" %}</div>
+  </div>
+  <p class="fine">Sample data. Amounts use decimal arithmetic; USD only in the first release.</p>
+</div></section>
+
+<section id="problem" class="sec"><div class="container"><div class="row g-5">
+  <div class="col-lg-5"><h2>Four documents. Four versions of the truth.</h2>
+  <p class="body mt-3">Each one answers a different question, usually in a different inbox. Someone ends up comparing them by hand, line by line, hoping nothing slipped.</p></div>
+  <div class="col-lg-7"><ul class="ledger">
+    <li><b>Purchase order</b><span>What you asked for</span></li>
+    <li><b>Delivery challan</b><span>What the supplier says it sent</span></li>
+    <li><b>Goods receipt note</b><span>What you actually accepted</span></li>
+    <li class="sum"><b>Supplier invoice</b><span>What you are being charged</span></li>
+  </ul></div>
+</div></div></section>
+
+<style>
+/* ===== #flow: steps beside a looping reconciliation animation (self-contained, prefix fx-) ===== */
+.fx{background:var(--ink);color:#fff;padding:6rem 0;--hi:#9AA8FF}
+.fx h2{font-size:clamp(2rem,3.3vw,2.9rem);margin:0 0 2.2rem}
+.fx-steps{list-style:none;margin:0;padding:0;position:relative}
+.fx-steps:before,.fx-steps:after{content:"";position:absolute;left:11px;top:10px;width:2px}
+.fx-steps:before{bottom:10px;background:#29313c}
+.fx-steps:after{height:calc((100% - 20px) * var(--prog,0));background:var(--hi);transition:height .7s cubic-bezier(.3,.7,.2,1)}
+.fx-steps li{position:relative;padding:0 0 1.15rem 2.8rem;opacity:.45;transition:opacity .4s}
+.fx-steps li:before{content:"";position:absolute;left:5px;top:.5rem;width:14px;height:14px;border-radius:50%;background:var(--ink);border:2px solid #3b4552;z-index:1;transition:.4s}
+.fx-steps li.done{opacity:.8}.fx-steps li.done:before{background:var(--hi);border-color:var(--hi)}
+.fx-steps li.on{opacity:1}.fx-steps li.on:before{background:var(--hi);border-color:var(--hi);box-shadow:0 0 0 6px rgba(154,168,255,.18)}
+.fx-steps h3{margin:0;font-size:1.35rem;line-height:1.5}
+.fx-steps .d{display:grid;grid-template-rows:0fr;transition:grid-template-rows .45s ease}
+.fx-steps li.on .d{grid-template-rows:1fr}.fx-steps .d p{overflow:hidden;margin:0;color:#aab4c1;font-size:.97rem;max-width:25rem}
+.fx-board{position:relative;aspect-ratio:1.36;background:var(--paper);border-radius:24px;overflow:hidden;box-shadow:0 40px 80px -40px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.06)}
+.fx-doc{position:absolute;left:var(--x);top:var(--y);width:31%;aspect-ratio:1.22;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.7rem .8rem;color:var(--ink);
+box-shadow:0 14px 28px -16px rgba(0,0,0,.45);opacity:0;transform:translate(var(--fx),var(--fy)) rotate(calc(var(--r) * 3));overflow:hidden;
+transition:transform .9s cubic-bezier(.2,.9,.25,1.1) var(--d,0ms),opacity .4s var(--d,0ms),box-shadow .3s}
+.fx-doc.in{opacity:1;transform:rotate(var(--r))}.fx-doc.hot{transform:rotate(var(--r)) scale(1.07);z-index:9;box-shadow:0 24px 40px -14px rgba(0,0,0,.5)}
+.fx-doc.done{opacity:.42}
+.fx-h{display:flex;align-items:center;gap:.45rem;font:500 .72rem var(--mono);margin-bottom:.55rem}
+.fx-h i{font-style:normal;background:var(--ink);color:#fff;border-radius:5px;padding:.08rem .38rem}
+.fx-doc u{display:block;height:5px;border-radius:3px;background:#DCE0E5;margin:.45rem 0;text-decoration:none;transition:background .5s .3s}.fx-doc u.s{width:60%}
+.fx-doc.read u{background:#C5CDFF}
+.fx-doc .q{position:absolute;right:.8rem;bottom:.55rem;font:500 1.05rem var(--mono);opacity:0;transform:translateY(5px);transition:.5s .45s}.fx-doc.read .q{opacity:1;transform:none}
+.fx-doc .sc{position:absolute;left:0;right:0;top:0;height:2px;background:var(--cobalt);box-shadow:0 0 12px 3px rgba(34,55,217,.55);opacity:0}
+.fx-doc.read .sc{animation:fxscan .9s ease-in-out}
+.fx-doc .tk{position:absolute;right:.6rem;top:.6rem;width:18px;height:18px;border-radius:50%;background:var(--cobalt);transform:scale(0);transition:transform .35s cubic-bezier(.3,1.6,.5,1)}
+.fx-doc .tk:after{content:"";position:absolute;left:6px;top:3px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}.fx-doc.ok .tk{transform:scale(1)}
+.fx-panel{position:absolute;right:0;top:0;bottom:0;width:38%;background:var(--ink);border-radius:20px 0 0 20px;padding:.9rem;display:flex;flex-direction:column;gap:.5rem;transform:translateX(105%);transition:transform .9s cubic-bezier(.2,.8,.2,1)}
+.fx-panel.in{transform:none}
+.fx-dots{display:flex;gap:.3rem;margin-bottom:.15rem}.fx-dots b{width:8px;height:8px;border-radius:50%;background:#394150}
+.fx-slot{flex:1;max-height:76px;border:1.5px dashed rgba(255,255,255,.16);border-radius:10px;display:flex;align-items:center;justify-content:space-between;padding:0 .8rem;font:500 .85rem var(--mono);transition:.35s}
+.fx-slot>*{opacity:0;transition:opacity .4s}.fx-slot.filled{border:1.5px solid rgba(255,255,255,.32);background:rgba(255,255,255,.06)}.fx-slot.filled>*{opacity:1}
+.fx-slot i{font-style:normal;background:#fff;color:var(--ink);border-radius:5px;padding:.08rem .4rem}.fx-slot em{font-style:normal}
+.fx-slot.off{border-color:var(--flag);background:rgba(229,72,45,.16)}.fx-slot.off em{color:#FF9A85}
+.fx-slot.fixed{border-color:var(--hi);background:rgba(154,168,255,.12)}.fx-slot.fixed em{color:var(--hi)}
+.fx-res{display:flex;align-items:center;justify-content:space-between;gap:.5rem;opacity:0;transform:translateY(8px);transition:.5s}.fx-res.in{opacity:1;transform:none}
+.fx-chip{font:500 .72rem var(--mono);letter-spacing:.06em;padding:.2rem .6rem;border-radius:99px;background:rgba(229,72,45,.2);color:#FF9A85;transition:.4s}.fx-chip.fixed{background:rgba(154,168,255,.2);color:var(--hi)}
+.fx-amt{font:600 1.7rem var(--disp);letter-spacing:-.03em;color:#FF9A85;transition:color .4s}.fx-amt.fixed{color:#8a94a3}
+.fx-wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6}.fx-wires path{fill:none;stroke:var(--cobalt);stroke-width:2.2;stroke-linecap:round}
+.fx-stamp{position:absolute;right:5%;top:41%;z-index:8;border:3px solid var(--flag);color:var(--flag);background:rgba(255,255,255,.95);font:600 1.05rem var(--mono);letter-spacing:.1em;padding:.25rem .8rem;border-radius:8px;opacity:0;transform:rotate(-9deg)}
+.fx-stamp.land{opacity:1;animation:fxstamp .45s cubic-bezier(.2,.9,.3,1.25)}.fx-stamp.fade{opacity:0;transition:opacity .5s}
+.fx-pause{position:absolute;left:.9rem;bottom:.9rem;z-index:10;width:38px;height:38px;border-radius:50%;border:0;background:var(--ink);color:#fff;font-size:.8rem;cursor:pointer}
+.fx-pause:hover{background:#000}
+.fx-board.out .fx-doc{opacity:0!important}.fx-board.out .fx-panel,.fx-board.out .fx-wires,.fx-board.out .fx-stamp{opacity:0;transition:opacity .6s}
+.fx-board.static *{transition:none!important;animation:none!important}
+@keyframes fxscan{0%{top:0;opacity:1}90%{opacity:1}100%{top:100%;opacity:0}}
+@keyframes fxstamp{from{opacity:0;transform:rotate(-16deg) scale(2.2)}}
+@media(max-width:991px){.fx{padding:4rem 0}.fx-board{aspect-ratio:1.05}}
+@media(max-width:575px){.fx-doc{width:40%}.fx-panel{width:46%;padding:.6rem}.fx-slot{font-size:.7rem;padding:0 .45rem}.fx-amt{font-size:1.2rem}.fx-stamp{font-size:.8rem}}
+</style>
+
+<section id="flow" class="fx"><div class="container"><div class="row g-5 align-items-center">
+  <div class="col-lg-5">
+    <h2>From a pile of files to a decision</h2>
+    <ol class="fx-steps" id="fxSteps">
+      <li><h3>Upload</h3><div class="d"><p>Drop in the original documents. They are kept untouched, always.</p></div></li>
+      <li><h3>Read</h3><div class="d"><p>OCR identifies each document type and pulls out the fields and line items.</p></div></li>
+      <li><h3>Verify</h3><div class="d"><p>A person confirms or corrects anything the AI wasn't sure about.</p></div></li>
+      <li><h3>Match</h3><div class="d"><p>Related documents are linked to the right order, including split deliveries.</p></div></li>
+      <li><h3>Reconcile</h3><div class="d"><p>Fixed business rules compare quantities, prices and references.</p></div></li>
+      <li><h3>Resolve</h3><div class="d"><p>Each exception carries its evidence and history until it's closed.</p></div></li>
+    </ol>
+  </div>
+  <div class="col-lg-7">
+    <div class="fx-board" id="fxBoard" role="img" aria-label="Animation: four documents are read, verified and matched into one record trail, and a quantity mismatch is flagged and resolved.">
+      <svg class="fx-wires" id="fxWires" aria-hidden="true"></svg>
+      <div class="fx-panel" id="fxPanel" aria-hidden="true"><div class="fx-dots"><b></b><b></b><b></b></div><div class="fx-res" id="fxRes"><span class="fx-chip" id="fxChip">OPEN</span><span class="fx-amt" id="fxAmt">$496.00</span></div></div>
+      <div class="fx-stamp" id="fxStamp" aria-hidden="true">DIFFERS</div>
+      <button class="fx-pause" id="fxPause" type="button" aria-pressed="false" aria-label="Pause animation">&#10074;&#10074;</button>
+    </div>
+    <p class="visually-hidden" id="fxLive" role="status"></p>
+  </div>
+</div></div></section>
+
+<script>
+(() => {
+  const board = document.getElementById('fxBoard'); if (!board) return;
+  const $ = id => document.getElementById(id), steps = [...$('fxSteps').children], NS = 'http://www.w3.org/2000/svg';
+  const panel = $('fxPanel'), wires = $('fxWires'), stamp = $('fxStamp'), res = $('fxRes'), chip = $('fxChip'), amt = $('fxAmt'), live = $('fxLive'), pauseBtn = $('fxPause');
+  const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const D = [['PO','PO-1048','500',5,9,-4,-180,-80], ['DC','DC-7731','500',26,26,3,0,-220], ['GRN','GRN-3302','460',4,49,-2,-180,100], ['INV','INV-2291','500',24,58,4,60,220]];
+  const slotsEl = [];
+  D.forEach(d => {
+    const el = document.createElement('div'); el.className = 'fx-doc';
+    el.style.cssText = `--x:${d[3]}%;--y:${d[4]}%;--r:${d[5]}deg;--fx:${d[6]}%;--fy:${d[7]}%`;
+    el.innerHTML = `<div class="fx-h"><i>${d[0]}</i>${d[1]}</div><u></u><u class="s"></u><u></u><b class="q">${d[2]}</b><span class="sc"></span><em class="tk"></em>`;
+    board.insertBefore(el, wires);
+    const s = document.createElement('div'); s.className = 'fx-slot'; s.innerHTML = `<i>${d[0]}</i><em>${d[2]}</em>`;
+    panel.insertBefore(s, res); slotsEl.push(s);
+  });
+  const docs = [...board.querySelectorAll('.fx-doc')], slots = slotsEl;
+
+  function step(i) { steps.forEach((li, j) => { li.classList.toggle('on', j === i); li.classList.toggle('done', j < i); });
+    $('fxSteps').style.setProperty('--prog', i < 0 ? 0 : i / (steps.length - 1)); }
+  function reset() { docs.forEach(d => d.classList.remove('in','hot','done','read','ok')); slots.forEach(s => s.classList.remove('filled','off','fixed'));
+    panel.classList.remove('in'); wires.innerHTML = ''; stamp.className = 'fx-stamp'; res.classList.remove('in');
+    chip.textContent = 'OPEN'; chip.className = 'fx-chip'; amt.className = 'fx-amt'; board.classList.remove('out'); live.textContent = ''; step(-1); }
+  function drawWire(d, s) {
+    const b = board.getBoundingClientRect(), a = d.getBoundingClientRect(), t = s.getBoundingClientRect();
+    const x1 = a.right - b.left - 10, y1 = a.top + a.height / 2 - b.top, x2 = t.left - b.left, y2 = t.top + t.height / 2 - b.top, m = x1 + (x2 - x1) / 2;
+    const p = document.createElementNS(NS, 'path'); p.setAttribute('d', `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`); wires.appendChild(p);
+    const L = p.getTotalLength(); p.style.strokeDasharray = L; p.style.strokeDashoffset = L; p.getBoundingClientRect(); return p;
+  }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  let cid = 0, paused = false;
+  async function cycle(id) {
+    const w = async ms => { await sleep(ms); if (id !== cid) throw id; };
+    try { while (id === cid) {
+      reset(); await w(600);
+      step(0); docs.forEach((d, i) => { d.style.setProperty('--d', i * 150 + 'ms'); d.classList.add('in'); }); await w(1800);
+      step(1); for (const d of docs) { d.classList.add('read'); await w(170); } await w(1200);
+      step(2); for (const d of docs) { d.classList.add('ok'); await w(160); } await w(1000);
+      step(3); panel.classList.add('in'); await w(1000);
+      for (let i = 0; i < 4; i++) {
+        docs[i].classList.add('hot'); const p = drawWire(docs[i], slots[i]); p.style.transition = 'stroke-dashoffset .5s ease'; p.style.strokeDashoffset = 0; await w(520);
+        slots[i].classList.add('filled'); docs[i].classList.remove('hot'); docs[i].classList.add('done'); await w(140);
+      }
+      await w(300); step(4); slots[2].classList.add('off'); slots[3].classList.add('off'); stamp.classList.add('land'); await w(650); res.classList.add('in');
+      live.textContent = 'Exception found: the invoice bills 40 units more than the goods receipt accepted, 496 dollars at risk.'; await w(2300);
+      step(5); stamp.classList.remove('land'); stamp.classList.add('fade'); slots[2].classList.replace('off','fixed'); slots[3].classList.replace('off','fixed');
+      chip.textContent = 'RESOLVED'; chip.classList.add('fixed'); amt.classList.add('fixed'); await w(3000);
+      board.classList.add('out'); await w(900);
+    } } catch (e) { /* stopped */ }
+  }
+  function finalState() {
+    board.classList.add('static'); reset(); docs.forEach(d => d.classList.add('in','done','read','ok')); panel.classList.add('in');
+    slots.forEach(s => s.classList.add('filled')); slots[2].classList.add('off'); slots[3].classList.add('off'); res.classList.add('in'); stamp.classList.add('land'); step(4);
+    requestAnimationFrame(() => docs.forEach((d, i) => { const p = drawWire(d, slots[i]); p.style.strokeDashoffset = 0; }));
+  }
+  if (RM) { pauseBtn.hidden = true; finalState(); return; }
+  let visible = false;
+  const start = () => { if (visible && !paused) cycle(++cid); }, stop = () => { cid++; };
+  new IntersectionObserver(([e]) => { visible = e.isIntersecting; visible ? start() : stop(); }, { threshold: .35 }).observe(board);
+  pauseBtn.addEventListener('click', () => { paused = !paused; pauseBtn.setAttribute('aria-pressed', paused);
+    pauseBtn.setAttribute('aria-label', paused ? 'Play animation' : 'Pause animation'); pauseBtn.innerHTML = paused ? '&#9654;' : '&#10074;&#10074;'; paused ? stop() : start(); });
+})();
+</script>
+
+
+<section id="exceptions" class="sec"><div class="container">
+  <h2 class="mb-2">Every mismatch, named.</h2><p class="body mb-5">Recorda doesn't hand you a score. It hands you a reason.</p>
+  <div class="row g-3">
+    <div class="col-lg-6"><article class="tile tall"><h3>Partial, early and late deliveries</h3><p>Track multiple delivery schedules per order and see what's dispatched, in transit and received at any moment.</p>
+      <div class="bars" aria-hidden="true"><i style="--w:100%"></i><i style="--w:72%"></i><i style="--w:56%"></i></div></article></div>
+    <div class="col-md-6 col-lg-3"><article class="tile"><h3>Quantity &amp; price</h3><p>Ordered, received and billed, compared line by line.</p></article></div>
+    <div class="col-md-6 col-lg-3"><article class="tile"><h3>Over-delivery</h3><p>Caught the moment receipts pass the order.</p></article></div>
+    <div class="col-md-6 col-lg-4"><article class="tile"><h3>Missing documents</h3><p>An invoice with no receipt behind it gets flagged.</p></article></div>
+    <div class="col-md-6 col-lg-4"><article class="tile"><h3>Duplicate billing</h3><p>The same invoice twice never reaches payment unnoticed.</p></article></div>
+    <div class="col-lg-4"><article class="tile"><h3>Replayable history</h3><p>Re-run any past validation from its saved inputs and get the same answer.</p></article></div>
+  </div>
+</div></section>
+
+<section id="trust" class="sec"><div class="container"><div class="row g-5 align-items-center">
+  <div class="col-lg-6"><h2>AI reads. Rules decide. People approve.</h2>
+  <p class="body mt-3">Extraction is probabilistic, so Recorda never lets it make the call. Every figure is marked as read by AI or corrected by a person, and reconciliation runs on explicit rules you can read. Recorda never approves a payment.</p></div>
+  <div class="col-lg-6"><div class="fields">
+    <div class="f"><span>Supplier</span><b>Northgate Packaging</b><em class="ai">AI read</em></div>
+    <div class="f"><span>Quantity received</span><b>460</b><em class="hu">Corrected by Stores</em></div>
+    <div class="f"><span>Invoice total</span><b>$6,200.00</b><em class="ai">AI read</em></div>
+  </div></div>
+</div></div></section>
+
+<section class="sec pt-0"><div class="container"><div class="roles">
+  <div><h3>Procurement</h3><p>Raise orders and watch them close.</p></div>
+  <div><h3>Stores</h3><p>Confirm what really arrived.</p></div>
+  <div><h3>Finance</h3><p>Pay only what the trail supports.</p></div>
+  <div><h3>Managers</h3><p>See open exceptions at a glance.</p></div>
+</div></div></section>
+
+<section id="access" class="cta"><div class="container"><div class="row g-5 align-items-end">
+  <div class="col-lg-7"><h2>Close the gap between ordered and billed.</h2></div>
+  <div class="col-lg-5">
+    <form hx-post="/early-access" hx-target="#access-out" hx-swap="innerHTML" class="d-flex gap-2 flex-wrap">
+      <label class="visually-hidden" for="em">Work email</label>
+      <input id="em" name="email" type="email" required placeholder="you@company.com" class="form-control">
+      <button class="btn btn-cobalt">Get early access</button>
+    </form>
+    <div id="access-out" class="mt-3" aria-live="polite"></div>
+    <p class="fine m-0">Recorda is in active development. Early access starts with USD procurement.</p>
+  </div>
+</div></div></section>
+</main>
+<footer class="foot"><div class="container d-flex flex-wrap justify-content-between gap-2"><span>Recorda © 2026</span><span>One record trail. Clear decisions.</span></div></footer>
+{% endblock %}

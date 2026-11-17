@@ -1,0 +1,14 @@
+<ol class="trail" data-n="{{ s.docs|length }}">
+{% for d in s.docs %}
+  <li class="slip{{ ' is-off' if d.flag }}" style="--i:{{ loop.index0 }}">
+    <span class="slip-k">{{ d.k }}</span><span class="slip-say">{{ d.say }}</span>
+    <span class="slip-ref">{{ d.ref }}</span>
+    <dl><div><dt>Qty</dt><dd>{{ d.qty }}</dd></div><div><dt>Unit</dt><dd>${{ d.price }}</dd></div></dl>
+    {% if d.flag %}<span class="slip-mark">differs</span>{% endif %}
+  </li>
+{% endfor %}
+</ol>
+<div class="verdict" role="status">
+  <div><span class="rule">{{ s.v.rule }}</span><h3>{{ s.v.title }}</h3><p>{{ s.v.why }}</p></div>
+  <div class="amt"><small>at risk</small>{{ s.v.amount }}</div>
+</div>

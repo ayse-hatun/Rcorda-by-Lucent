@@ -1,0 +1,68 @@
+{% extends "workspace/base.html" %}
+
+{% block head %}
+<style>
+.data-wrap{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.data-wrap table{margin:0}
+.data-wrap thead th{background:var(--beige);font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);border-bottom:1px solid var(--line)}
+.data-wrap td{font-size:.9rem;vertical-align:middle}
+.spinner-wrap{display:flex;align-items:center;gap:.5rem;color:var(--mut);font-size:.9rem;padding:.5rem 0}
+.err-msg{color:#b91c1c;font-size:.88rem}
+.tbl-count{color:var(--mut);font-size:.82rem;margin:.6rem 0 0}
+.badge-dtype{font-size:.72rem;padding:.18rem .55rem;border-radius:99px;font-weight:600;background:var(--beige);color:var(--maroon)}
+.badge-dstatus{font-size:.72rem;padding:.18rem .55rem;border-radius:99px;font-weight:600}
+.badge-PROCESSED,.badge-VERIFIED,.badge-MATCHED{background:#dcfce7;color:#166534}
+.badge-PENDING,.badge-CLASSIFYING,.badge-EXTRACTING{background:#fef9c3;color:#854d0e}
+.badge-FAILED,.badge-REJECTED{background:#fee2e2;color:#991b1b}
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="doc-loading" class="spinner-wrap">
+  <div class="spinner-border spinner-border-sm text-secondary" role="status"></div> Loading documents…
+</div>
+<div id="doc-err" class="err-msg" style="display:none"></div>
+<div class="data-wrap" id="doc-wrap" style="display:none">
+  <table class="table table-hover mb-0">
+    <thead>
+      <tr><th>Filename</th><th>Type</th><th>Status</th><th>File Size</th><th>Uploaded</th></tr>
+    </thead>
+    <tbody id="doc-tbody"></tbody>
+  </table>
+</div>
+<p class="tbl-count" id="doc-count" style="display:none"></p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadDocuments() {
+  try {
+    const r = await fetch('http://127.0.0.1:8000/v1/documents/?limit=100');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const rows = Array.isArray(d) ? d : (d.items || d.documents || []);
+    document.getElementById('doc-loading').style.display = 'none';
+    document.getElementById('doc-wrap').style.display = '';
+    document.getElementById('doc-count').style.display = '';
+    const fmt = dt => dt ? new Date(dt).toLocaleDateString() : '—';
+    const fmtSize = b => b ? (b < 1024 ? b+'B' : b < 1048576 ? (b/1024).toFixed(1)+'KB' : (b/1048576).toFixed(2)+'MB') : '—';
+    document.getElementById('doc-tbody').innerHTML = rows.length
+      ? rows.map(doc=>`<tr>
+          <td><i class="bi bi-file-earmark-text" style="color:var(--maroon);margin-right:.35rem"></i>${doc.original_filename ?? doc.filename ?? '—'}</td>
+          <td><span class="badge-dtype">${doc.document_type ?? '—'}</span></td>
+          <td><span class="badge-dstatus badge-${doc.status ?? ''}">${doc.status ?? '—'}</span></td>
+          <td>${fmtSize(doc.file_size)}</td>
+          <td>${fmt(doc.uploaded_at ?? doc.created_at)}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="5" class="text-center py-4" style="color:var(--mut)">No documents uploaded yet.</td></tr>';
+    document.getElementById('doc-count').textContent = `${rows.length} document${rows.length!==1?'s':''}`;
+  } catch(e) {
+    document.getElementById('doc-loading').style.display = 'none';
+    const el = document.getElementById('doc-err');
+    el.style.display = '';
+    el.textContent = 'Could not load documents — backend offline? (' + e.message + ')';
+  }
+}
+loadDocuments();
+</script>
+{% endblock %}

@@ -1,0 +1,62 @@
+{% extends "workspace/base.html" %}
+
+{% block head %}
+<style>
+.data-wrap{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.data-wrap table{margin:0}
+.data-wrap thead th{background:var(--beige);font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);border-bottom:1px solid var(--line)}
+.data-wrap td{font-size:.9rem;vertical-align:middle}
+.spinner-wrap{display:flex;align-items:center;gap:.5rem;color:var(--mut);font-size:.9rem;padding:.5rem 0}
+.err-msg{color:#b91c1c;font-size:.88rem}
+.tbl-count{color:var(--mut);font-size:.82rem;margin:.6rem 0 0}
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="sup-loading" class="spinner-wrap">
+  <div class="spinner-border spinner-border-sm text-secondary" role="status"></div> Loading suppliers…
+</div>
+<div id="sup-err" class="err-msg" style="display:none"></div>
+<div class="data-wrap" id="sup-wrap" style="display:none">
+  <table class="table table-hover mb-0">
+    <thead>
+      <tr><th>Name</th><th>Code</th><th>Email</th><th>Phone</th><th>Registered</th></tr>
+    </thead>
+    <tbody id="sup-tbody"></tbody>
+  </table>
+</div>
+<p class="tbl-count" id="sup-count" style="display:none"></p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadSuppliers() {
+  try {
+    const r = await fetch('http://127.0.0.1:8000/v1/suppliers/?limit=100');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const rows = Array.isArray(d) ? d : (d.items || d.suppliers || []);
+    document.getElementById('sup-loading').style.display = 'none';
+    document.getElementById('sup-wrap').style.display = '';
+    document.getElementById('sup-count').style.display = '';
+    const fmt = dt => dt ? new Date(dt).toLocaleDateString() : '—';
+    document.getElementById('sup-tbody').innerHTML = rows.length
+      ? rows.map(s=>`<tr>
+          <td><strong>${s.name}</strong></td>
+          <td>${s.code ?? '<span style="color:var(--mut)">—</span>'}</td>
+          <td>${s.contact_email ?? '—'}</td>
+          <td>${s.contact_phone ?? '—'}</td>
+          <td>${fmt(s.created_at)}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="5" class="text-center py-4" style="color:var(--mut)">No suppliers yet.</td></tr>';
+    document.getElementById('sup-count').textContent = `${rows.length} supplier${rows.length!==1?'s':''}`;
+  } catch(e) {
+    document.getElementById('sup-loading').style.display = 'none';
+    const el = document.getElementById('sup-err');
+    el.style.display = '';
+    el.textContent = 'Could not load suppliers — backend offline? (' + e.message + ')';
+  }
+}
+loadSuppliers();
+</script>
+{% endblock %}

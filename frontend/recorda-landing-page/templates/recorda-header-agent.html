@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recorda: header with agent scene</title>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#EEF0F2;--ink:#12161C;--mut:#5A6573;--cobalt:#2237D9;--line:#D5DAE0;--disp:'Familjen Grotesk','Segoe UI',sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:400 1.0625rem/1.6 'IBM Plex Sans','Segoe UI',sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{width:min(1240px,100% - 3rem);margin-inline:auto}a{color:inherit}
+.nav{position:sticky;top:0;z-index:30;background:rgba(238,240,242,.92);backdrop-filter:blur(10px)}
+.nav .wrap{display:flex;align-items:center;justify-content:space-between;height:68px;gap:1rem}
+.brand{display:flex;align-items:center;gap:.55rem;font:700 1.25rem var(--disp);letter-spacing:-.02em;text-decoration:none}
+.nav ul{display:flex;gap:1.75rem;list-style:none;margin:0;padding:0}.nav ul a{text-decoration:none;color:var(--mut);font-size:.95rem}
+.btn{display:inline-block;border:0;border-radius:12px;padding:.75rem 1.3rem;font:500 1rem 'IBM Plex Sans',sans-serif;text-decoration:none;cursor:pointer}
+.btn-i{background:var(--ink);color:#fff}.btn-c{background:var(--cobalt);color:#fff}.btn-o{border:1.5px solid var(--ink);color:var(--ink);background:none}
+.hero{padding:4rem 0 5rem}
+.hero-g{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:1.5rem;align-items:center}
+h1{font:600 clamp(2.7rem,5.2vw,5rem)/.95 var(--disp);letter-spacing:-.04em;margin:0 0 1.5rem}
+.lede{max-width:34rem;font-size:1.22rem;color:#2c3541;margin:0 0 2rem}.cta-row{display:flex;flex-wrap:wrap;gap:.75rem}
+.scene{position:relative}
+#sc{display:block;width:100%;height:auto}
+.pz{position:absolute;right:.2rem;bottom:-1.6rem;border:0;background:none;color:var(--mut);font:500 .78rem 'IBM Plex Mono',monospace;cursor:pointer;padding:.2rem .4rem}
+.pz:hover{color:var(--ink)}
+@media(max-width:900px){.hero-g{grid-template-columns:1fr}.nav ul{display:none}.scene{margin-top:1.5rem}}
+</style>
+</head>
+<body>
+<header class="nav"><div class="wrap">
+  <a class="brand" href="#"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 8h10M6 11h10M6 14h5" stroke="currentColor" stroke-width="2"/></svg>Recorda</a>
+  <nav aria-label="Primary"><ul><li><a href="#">The problem</a></li><li><a href="#">How it works</a></li><li><a href="#">Exceptions</a></li><li><a href="#">Trust</a></li></ul></nav>
+  <a class="btn btn-i" href="#">Get early access</a>
+</div></header>
+
+<section class="hero"><div class="wrap hero-g">
+  <div>
+    <h1>One record trail.<br>Clear decisions.</h1>
+    <p class="lede">Recorda reads your purchase orders, delivery challans, goods receipts and invoices, lines them up, and shows exactly where they disagree. Before anyone pays.</p>
+    <div class="cta-row"><a class="btn btn-c" href="#">Get early access</a><a class="btn btn-o" href="#">Try a reconciliation</a></div>
+  </div>
+
+  <div class="scene">
+  <svg id="sc" viewBox="20 196 620 196" role="img" aria-label="An agent collects four documents, sits at a desk and inspects each with a magnifying glass, stamps the mismatch red, checks a second clean bundle, then packs it into a zip file and stamps it green.">
+    <defs>
+      <g id="chair">
+        <rect x="-30" y="270" width="6" height="76" rx="3" fill="#4A5360"/>
+        <rect x="-30" y="344" width="58" height="8" rx="3" fill="#5B6573"/>
+        <rect x="-2" y="352" width="4" height="19" fill="#3A424D"/>
+        <rect x="-24" y="370" width="48" height="4" rx="2" fill="#3A424D"/>
+        <circle cx="-20" cy="378" r="3.5" fill="#2E343D"/><circle cx="20" cy="378" r="3.5" fill="#2E343D"/>
+      </g>
+    </defs>
+    <g id="world">
+      <ellipse cx="172" cy="383" rx="46" ry="4" fill="#12161C" opacity=".1"/>
+      <ellipse cx="484" cy="384" rx="146" ry="5" fill="#12161C" opacity=".1"/>
+      <ellipse id="shC" cx="400" cy="381" rx="30" ry="3.5" fill="#12161C" opacity=".1"/>
+      <ellipse id="shA" cx="0" cy="383" rx="30" ry="4" fill="#12161C" opacity=".14"/>
+      <!-- shelf -->
+      <rect x="140" y="320" width="64" height="6" rx="2" fill="#B3BCC7"/><rect x="146" y="326" width="5" height="54" fill="#98A2AF"/><rect x="193" y="326" width="5" height="54" fill="#98A2AF"/>
+      <!-- desk -->
+      <rect x="360" y="324" width="6" height="56" fill="#8F99A7"/><rect x="604" y="324" width="6" height="56" fill="#8F99A7"/>
+      <path d="M352 316H616L628 304H364Z" fill="#D9DEE5" stroke="#C3CAD3"/><rect x="352" y="316" width="264" height="8" rx="2" fill="#AEB8C4"/>
+      <use id="chA" href="#chair"/>
+      <!-- agent: far arm, legs, torso -->
+      <polyline id="faP" fill="none" stroke="#1A2AA8" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><circle id="faH" r="4.6" fill="#E3BC9B"/>
+      <polyline id="lfP" fill="none" stroke="#2B323C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><line id="lfF" stroke="#12161C" stroke-width="6" stroke-linecap="round"/>
+      <polyline id="lnP" fill="none" stroke="#12161C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><line id="lnF" stroke="#12161C" stroke-width="6" stroke-linecap="round"/>
+      <g id="tor">
+        <rect x="-10" y="-52" width="20" height="52" rx="7" fill="#2237D9"/>
+        <path d="M-4 -52l4 6 4-6z" fill="#fff"/><rect x="3" y="-34" width="6" height="8" rx="1.5" fill="#fff"/>
+        <rect x="-3" y="-58" width="7" height="8" fill="#E3BC9B"/>
+        <circle cx="2" cy="-68" r="13" fill="#F0CDB0"/>
+        <path d="M-11 -68A13 13 0 0 1 15 -68Q8 -77 -1 -74Q-8 -73 -11 -68Z" fill="#12161C"/>
+        <circle cx="8" cy="-69" r="4.2" fill="rgba(255,255,255,.5)" stroke="#12161C" stroke-width="1.2"/><circle cx="8.6" cy="-69" r="1.3" fill="#12161C"/>
+        <path id="mN" d="M6 -62h5" stroke="#12161C" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+        <path id="mS" d="M5 -63q3.5 4.2 7 0" stroke="#12161C" stroke-width="1.4" stroke-linecap="round" fill="none" opacity="0"/>
+      </g>
+      <use id="chB" href="#chair" opacity="0"/>
+      <g id="docs"></g>
+      <polyline id="naP" fill="none" stroke="#2237D9" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><circle id="naH" r="4.6" fill="#F0CDB0"/>
+      <!-- tools -->
+      <g id="mag" opacity="0"><line x1="0" y1="0" x2="6" y2="-7" stroke="#12161C" stroke-width="4" stroke-linecap="round"/><circle cx="13" cy="-14" r="10.5" fill="rgba(255,255,255,.45)" stroke="#12161C" stroke-width="3"/><path d="M7.5 -17a6.5 6.5 0 0 1 6 -4.5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/></g>
+      <g id="stR" opacity="0"><rect x="-11" y="-7" width="22" height="7" rx="2" fill="#E5482D"/><rect x="-4" y="-17" width="8" height="10" fill="#8A929D"/><rect x="-8" y="-31" width="16" height="15" rx="5" fill="#12161C"/></g>
+      <g id="stG" opacity="0"><rect x="-11" y="-7" width="22" height="7" rx="2" fill="#2E8B57"/><rect x="-4" y="-17" width="8" height="10" fill="#8A929D"/><rect x="-8" y="-31" width="16" height="15" rx="5" fill="#12161C"/></g>
+      <text id="qm" font-size="17" font-weight="700" font-family="IBM Plex Mono,monospace" fill="#E5482D" opacity="0">?</text>
+    </g>
+  </svg>
+  <button class="pz" id="pz" type="button" aria-pressed="false">pause</button>
+  </div>
+</div></section>
+
+<script>
+const DUR=24.8,D=Math.PI/180,SP=[400,312],R=i=>[466+34*i,312];
+const $=id=>document.getElementById(id),cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),sm=x=>x*x*(3-2*x),lerp=(a,b,k)=>a+(b-a)*k,ramp=(t,a,b)=>sm(cl((t-a)/(b-a)));
+function trk(t,k){if(t<=k[0][0])return k[0][1];for(let i=1;i<k.length;i++)if(t<=k[i][0]){const p=sm((t-k[i-1][0])/(k[i][0]-k[i-1][0])),a=k[i-1][1],b=k[i][1];return Array.isArray(a)?[lerp(a[0],b[0],p),lerp(a[1],b[1],p)]:lerp(a,b,p)}return k[k.length-1][1]}
+
+/* ---- tracks (seconds) ---- */
+const TX=[[0,-60],[2.4,120],[4.2,120],[6.4,330],[6.8,330],[7.6,281],[7.8,281],[8.4,344]];
+const TY=[[0,318],[8.4,318],[9.2,340]];
+const TL=[[0,0],[2.4,0],[3,30],[3.9,30],[4.5,4],[8.2,4],[8.6,0],[9.2,26]];
+const TTH=[[0,0],[8.4,0],[9.2,-90]],TSH=[[0,0],[8.4,0],[9.2,90]],TC=[[0,400],[6.9,400],[7.6,352]];
+const NH=[[0,[6,-6]],[2.4,[6,-6]],[3.1,[46,-1]],[3.9,[46,-1]],[4.5,[32,-26]],[6.4,[32,-26]],[6.9,[44,-34]],[7.6,[44,-34]],[8,[30,-24]],[8.8,[30,-24]],[9.4,[40,-22]],[24,[40,-22]]];
+const FH=[[0,[-6,-8]],[2.4,[-6,-8]],[3.1,[36,-6]],[3.9,[36,-6]],[4.5,[36,-30]],[9,[36,-30]],[9.6,[42,-20]],[24,[42,-20]]];
+const RB=[[14.2,294],[14.9,294],[15.25,306],[15.4,306],[15.75,292]],GB=[[21.1,292],[21.6,292],[21.95,304],[22.1,304],[22.45,290]];
+const magW=t=>ramp(t,9.9,10.4)*(1-ramp(t,13.95,14.35))+ramp(t,16.7,17.1)*(1-ramp(t,20,20.45));
+const stW=t=>ramp(t,14.2,14.6)*(1-ramp(t,15.6,15.95)),gW=t=>ramp(t,21.1,21.5)*(1-ramp(t,22.3,22.7));
+
+/* ---- build docs ---- */
+const imp=(txt,col,fs)=>`<g class="ip" opacity="0"><rect x="-14" y="-5.5" width="28" height="11" rx="2" fill="rgba(255,255,255,.6)" stroke="${col}" stroke-width="1.5"/><text x="0" y="1.9" text-anchor="middle" font-size="${fs}" font-family="IBM Plex Mono,monospace" font-weight="700" fill="${col}">${txt}</text></g>`;
+const docHTML=q=>`<rect x="-15" y="-38" width="30" height="38" rx="2.5" fill="#fff" stroke="#BCC5CF"/><rect x="-11" y="-34" width="11" height="4.5" rx="1" fill="#12161C"/><rect x="-11" y="-26" width="22" height="2.4" rx="1.2" fill="#D3D9E0"/><rect x="-11" y="-21" width="15" height="2.4" rx="1.2" fill="#D3D9E0"/><rect x="-11" y="-16" width="19" height="2.4" rx="1.2" fill="#D3D9E0"/><text x="12" y="-4" text-anchor="end" font-size="6.5" font-family="IBM Plex Mono,monospace" font-weight="500" fill="#12161C">${q}</text>${imp('DIFFERS','#E5482D',5.2)}<g class="tk" opacity="0"><circle cx="11" cy="-33" r="4.5" fill="#2E8B57"/><path d="M8.6-33l1.7 1.8 3.2-3.4" stroke="#fff" fill="none" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+const layer=$('docs'),mk=h=>{const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.innerHTML=h;layer.appendChild(g);return g};
+const B1=['500','500','460','500'].map(q=>mk(docHTML(q))),B2=[0,1,2,3].map(()=>mk(docHTML('500')));
+const zip=mk(`<rect x="-17" y="-26" width="34" height="26" rx="4" fill="#E3E8FF" stroke="#2237D9" stroke-width="1.6"/><path d="M0-26V-8" stroke="#2237D9" stroke-width="1.6" stroke-dasharray="2.2 2"/><rect x="-3" y="-10" width="6" height="8" rx="2" fill="#2237D9"/><text x="9" y="-14" font-size="6.5" font-family="IBM Plex Mono,monospace" font-weight="700" fill="#2237D9" text-anchor="middle">ZIP</text>${imp('APPROVED','#2E8B57',4.6)}`);
+const place=(g,x,y,r,f,s,o)=>{g.setAttribute('transform',`translate(${x} ${y}) rotate(${r}) scale(${s}) matrix(1 0 ${-.4*f} ${1-.5*f} 0 0)`);g.setAttribute('opacity',o)};
+const stampIt=(g,k,yy)=>{const e=g.querySelector('.ip');e.setAttribute('opacity',k);e.setAttribute('transform',`translate(0 ${yy}) rotate(-9) scale(${1+.8*(1-k)})`)};
+
+/* ---- agent helpers ---- */
+function ik(sx,sy,tx,ty){const l1=24,l2=22;const dx=tx-sx,dy=ty-sy;const d=cl(Math.hypot(dx,dy),6,l1+l2-.5),a=Math.atan2(dy,dx),c=Math.acos((l1*l1+d*d-l2*l2)/(2*l1*d)),g=a+c;return[[sx+l1*Math.cos(g),sy+l1*Math.sin(g)],[sx+d*Math.cos(a),sy+d*Math.sin(a)]]}
+const pts=(...p)=>p.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' ');
+const hipAt=t=>[trk(t,TX),trk(t,TY)];
+const carry=(i,t)=>{const h=hipAt(t);return[h[0]+26+2*i,h[1]-8-i]};
+
+function docB1(i,t){
+  const tp=3+.1*i,sx=152+i*14,sy=320,sr=-8+i*5;let x,y,r=0,f=0,s=1,o=1;
+  if(t<tp){x=sx;y=sy;r=sr}
+  else if(t<9.4+.08*i){const p=ramp(t,tp,tp+.7),c=carry(i,t);x=lerp(sx,c[0],p);y=lerp(sy,c[1],p)-14*Math.sin(Math.PI*p);r=lerp(sr,0,p)}
+  else{const t0=9.4+.08*i,c=carry(i,t0),p=ramp(t,t0,t0+.7),Rr=R(i);
+    x=lerp(c[0],Rr[0],p);y=lerp(c[1],Rr[1],p)-26*Math.sin(Math.PI*p);f=p;
+    const tk=10.2+i,a=ramp(t,tk,tk+.3),b=i<3?ramp(t,tk+1,tk+1.3):0;
+    if(t>t0+.7){x=lerp(lerp(Rr[0],SP[0],a),Rr[0],b);y=Rr[1]-9*Math.sin(Math.PI*a)-9*Math.sin(Math.PI*b)+(SP[1]-Rr[1])*(a-b*a)*0;}
+    if(t>t0+.7){const q=a*(1-b);x=lerp(Rr[0],SP[0],q);y=Rr[1]-9*Math.sin(Math.PI*a)-9*Math.sin(Math.PI*b)}
+  }
+  const e=ramp(t,15.7+.06*i,16.4+.06*i);x+=280*e;o=1-ramp(e,.5,1);
+  place(B1[i],x,y,r,f,s,o);if(i===3)stampIt(B1[i],ramp(t,15.25,15.45),-22)
+}
+function docB2(j,t){
+  const Rr=R(j),e=ramp(t,16.2+.08*j,16.9+.08*j),tk=17+.8*j,a=ramp(t,tk,tk+.25),b=ramp(t,tk+.8,tk+1.05),q=a*(1-b);
+  let x=lerp(Rr[0],SP[0],q)+280*(1-e),y=Rr[1]-9*Math.sin(Math.PI*a)-9*Math.sin(Math.PI*b),s=1,o=e;
+  const pk=20.4+.14*j,pq=ramp(t,pk,pk+.5);x=lerp(x,SP[0],pq);y=lerp(y,SP[1],pq);s=lerp(1,.3,pq);o*=1-ramp(pq,.7,1);
+  place(B2[j],x,y,0,1,s,o);B2[j].querySelector('.tk').setAttribute('opacity',ramp(t,tk+.4,tk+.6))
+}
+
+/* ---- main draw ---- */
+function draw(t){
+  const X=trk(t,TX),vx=(trk(t+.03,TX)-trk(t-.03,TX))/.06,walk=cl(Math.abs(vx)/38),ph=X*.085;
+  const hx=X,hy=trk(t,TY)-1.2*walk*Math.abs(Math.sin(ph)),L=trk(t,TL)*D,th=trk(t,TTH),sh=trk(t,TSH),A=26*walk;
+  $('shA').setAttribute('cx',hx);$('tor').setAttribute('transform',`translate(${hx} ${hy}) rotate(${L/D})`);
+  const leg=(a,b,p,f)=>{const k=[hx-30*Math.sin(a*D),hy+30*Math.cos(a*D)],n=[k[0]-32*Math.sin((a+b)*D),k[1]+32*Math.cos((a+b)*D)];
+    $(p).setAttribute('points',pts([hx,hy],k,n));$(f).setAttribute('x1',n[0]);$(f).setAttribute('y1',n[1]+1);$(f).setAttribute('x2',n[0]+9);$(f).setAttribute('y2',n[1]+1)};
+  leg(th-A*Math.sin(ph),sh+walk*(8+30*Math.max(0,-Math.cos(ph))),'lfP','lfF');
+  leg(th+A*Math.sin(ph),sh+walk*(8+30*Math.max(0,Math.cos(ph))),'lnP','lnF');
+  const sx=hx+46*Math.sin(L),sy=hy-46*Math.cos(L);
+  /* near hand target */
+  let [dx,dy]=trk(t,NH);if(t<2.6)dx+=14*Math.sin(ph)*walk;let n=[hx+dx,hy+dy];
+  const wm=magW(t),ws=stW(t),wg=gW(t),sw=9*Math.sin(t*5.2),mT=[SP[0]-13+sw,310+1.5*Math.sin(t*3)];
+  n=[lerp(n[0],mT[0],wm),lerp(n[1],mT[1],wm)];
+  const rb=trk(t,RB),gb=trk(t,GB);
+  n=[lerp(n[0],SP[0],ws),lerp(n[1],rb-22,ws)];n=[lerp(n[0],SP[0],wg),lerp(n[1],gb-22,wg)];
+  const na=ik(sx,sy,n[0],n[1]);$('naP').setAttribute('points',pts([sx,sy],na[0],na[1]));$('naH').setAttribute('cx',na[1][0]);$('naH').setAttribute('cy',na[1][1]);
+  let [fx,fy]=trk(t,FH);if(t<2.6)fx-=14*Math.sin(ph)*walk;const fa=ik(sx-2,sy,hx+fx,hy+fy);
+  $('faP').setAttribute('points',pts([sx-2,sy],fa[0],fa[1]));$('faH').setAttribute('cx',fa[1][0]);$('faH').setAttribute('cy',fa[1][1]);
+  /* tools */
+  $('mag').setAttribute('transform',`translate(${na[1][0]} ${na[1][1]})`);$('mag').setAttribute('opacity',wm);
+  $('stR').setAttribute('transform',`translate(${SP[0]} ${rb})`);$('stR').setAttribute('opacity',ws);
+  $('stG').setAttribute('transform',`translate(${SP[0]} ${gb})`);$('stG').setAttribute('opacity',wg);
+  /* chair, z-order swap so he steps in from behind it */
+  const cx=trk(t,TC),front=t>=7.6&&t<9;
+  for(const id of['chA','chB'])$(id).setAttribute('transform',`translate(${cx} 0)`);
+  $('chA').setAttribute('opacity',front?0:1);$('chB').setAttribute('opacity',front?1:0);$('shC').setAttribute('cx',cx);
+  /* docs, zip */
+  B1.forEach((_,i)=>docB1(i,t));B2.forEach((_,j)=>docB2(j,t));
+  const z=ramp(t,20.7,21.1);place(zip,SP[0],SP[1],0,.6,lerp(.3,1,z)+.12*Math.sin(Math.PI*z),z);stampIt(zip,ramp(t,21.95,22.15),-13);
+  /* face, cue, fade */
+  const smile=ramp(t,21.9,22.2);$('mS').setAttribute('opacity',smile);$('mN').setAttribute('opacity',1-smile);
+  const hxw=hx+2*Math.cos(L)+68*Math.sin(L),hyw=hy+2*Math.sin(L)-68*Math.cos(L),q=ramp(t,12.2,12.5)*(1-ramp(t,14.1,14.3));
+  $('qm').setAttribute('x',hxw+2);$('qm').setAttribute('y',hyw-20-2*Math.sin(t*6));$('qm').setAttribute('opacity',q);
+  $('world').setAttribute('opacity',ramp(t,0,.4)*(1-ramp(t,24.1,24.8)));
+}
+
+/* ---- clock: loop, pause, only run when visible ---- */
+const RM=matchMedia('(prefers-reduced-motion:reduce)').matches,btn=$('pz');
+let clock=0,last=performance.now(),paused=false,vis=true;
+if(RM){draw(22.7);btn.hidden=true}else{
+  new IntersectionObserver(([e])=>vis=e.isIntersecting,{threshold:.15}).observe($('sc'));
+  const frame=now=>{if(vis&&!paused)clock+=Math.min(.1,(now-last)/1000);last=now;if(vis)draw(clock%DUR);requestAnimationFrame(frame)};
+  requestAnimationFrame(frame);
+  btn.addEventListener('click',()=>{paused=!paused;btn.textContent=paused?'play':'pause';btn.setAttribute('aria-pressed',paused)});
+}
+</script>
+</body></html>
