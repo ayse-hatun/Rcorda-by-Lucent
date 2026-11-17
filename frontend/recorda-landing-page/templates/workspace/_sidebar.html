@@ -18,4 +18,18 @@
       </section>
     {% endfor %}
   </nav>
+  <div class="p-3 border-top" style="border-color: var(--line) !important; background: var(--bg);">
+    <div style="font-size: .74rem; color: var(--mut); text-transform: uppercase; font-weight: 600; letter-spacing: .04em; margin-bottom: .35rem;">Active Persona</div>
+    <div class="d-flex align-items-center justify-content-between">
+      <span class="badge rounded-pill fw-semibold" style="font-size: .78rem; background: var(--beige); color: var(--maroon);">
+        {% if current_role == 'FINANCE' %}💼 Finance
+        {% elif current_role == 'STORES' %}📦 Stores
+        {% elif current_role == 'PO' %}📝 Procurement
+        {% else %}🔑 Administrator{% endif %}
+      </span>
+      <a href="/app/profile" class="text-decoration-none text-muted" style="font-size: .76rem;" title="View permissions">
+        <i class="bi bi-info-circle"></i>
+      </a>
+    </div>
+  </div>
 </aside>

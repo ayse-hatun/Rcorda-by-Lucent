@@ -10,5 +10,62 @@
     {% endfor %}
     </ol>
   </nav>
+
+  <!-- Role Switcher & Persona Indicator -->
+  <div class="dropdown me-2">
+    <button class="btn btn-sm dropdown-toggle d-flex align-items-center gap-2" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="background:var(--surface); border:1px solid var(--line); border-radius:9px; font-weight:500; font-size:.85rem; padding:.35rem .75rem; color:var(--ink);">
+      {% if current_role == 'FINANCE' %}
+        <span class="badge rounded-pill" style="background:#fef3c7; color:#92400e;">💼 Finance (AP)</span>
+      {% elif current_role == 'STORES' %}
+        <span class="badge rounded-pill" style="background:#e0f2fe; color:#0369a1;">📦 Stores</span>
+      {% elif current_role == 'PO' %}
+        <span class="badge rounded-pill" style="background:#f3e8ff; color:#6b21a8;">📝 Procurement</span>
+      {% else %}
+        <span class="badge rounded-pill" style="background:#f1f5f9; color:#334155;">🔑 Admin</span>
+      {% endif %}
+      <span class="d-none d-md-inline" style="font-size:.78rem; color:var(--mut);">Switch Persona</span>
+    </button>
+    <ul class="dropdown-menu dropdown-menu-end shadow-sm" style="border-radius:12px; border:1px solid var(--line); font-size:.86rem; min-width:260px; padding:.5rem;">
+      <li class="dropdown-header text-uppercase" style="font-size:.72rem; letter-spacing:.05em;">Switch Workspace Persona</li>
+      <li>
+        <a class="dropdown-item d-flex align-items-center justify-content-between py-2 rounded-2 {% if current_role == 'FINANCE' %}active{% endif %}" href="/app/switch-role?role=FINANCE">
+          <div>
+            <strong>💼 Finance (Accounts Payable)</strong>
+            <div style="font-size:.74rem; color:var(--mut);">Invoices, 3-Way Match, Price/Tax Exceptions</div>
+          </div>
+          {% if current_role == 'FINANCE' %}<i class="bi bi-check2"></i>{% endif %}
+        </a>
+      </li>
+      <li>
+        <a class="dropdown-item d-flex align-items-center justify-content-between py-2 rounded-2 {% if current_role == 'STORES' %}active{% endif %}" href="/app/switch-role?role=STORES">
+          <div>
+            <strong>📦 Stores (Warehouse)</strong>
+            <div style="font-size:.74rem; color:var(--mut);">Gate Intake, DC & GRN, Shortages</div>
+          </div>
+          {% if current_role == 'STORES' %}<i class="bi bi-check2"></i>{% endif %}
+        </a>
+      </li>
+      <li>
+        <a class="dropdown-item d-flex align-items-center justify-content-between py-2 rounded-2 {% if current_role == 'PO' %}active{% endif %}" href="/app/switch-role?role=PO">
+          <div>
+            <strong>📝 Procurement (PO)</strong>
+            <div style="font-size:.74rem; color:var(--mut);">Suppliers, Purchase Orders, Delivery Schedules</div>
+          </div>
+          {% if current_role == 'PO' %}<i class="bi bi-check2"></i>{% endif %}
+        </a>
+      </li>
+      <li><hr class="dropdown-divider my-1"></li>
+      <li>
+        <a class="dropdown-item d-flex align-items-center justify-content-between py-2 rounded-2 {% if current_role == 'ADMIN' %}active{% endif %}" href="/app/switch-role?role=ADMIN">
+          <div>
+            <strong>🔑 System Administrator</strong>
+            <div style="font-size:.74rem; color:var(--mut);">Full System Access & Settings</div>
+          </div>
+          {% if current_role == 'ADMIN' %}<i class="bi bi-check2"></i>{% endif %}
+        </a>
+      </li>
+    </ul>
+  </div>
+
   <a class="ws-toplink" href="/"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i><span>Public site</span></a>
 </header>

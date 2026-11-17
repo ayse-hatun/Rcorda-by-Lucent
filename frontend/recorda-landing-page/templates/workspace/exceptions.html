@@ -101,12 +101,28 @@ function applyFilter(status) {
   document.getElementById('exc-count').textContent = `${rows.length} exception${rows.length!==1?'s':''} shown`;
 }
 
+const ROLE = '{{ current_role }}';
+const ROLE_EXCEPTION_TYPES = {
+  FINANCE: ['PRICE_VARIANCE', 'CALCULATION_DISCREPANCY', 'CALCULATION_MISMATCH', 'TAX_DISCREPANCY', 'TOTAL_MISMATCH', 'DUPLICATE_INVOICE', 'NON_USD_CURRENCY'],
+  STORES: ['OVER_BILLED_QUANTITY', 'QUANTITY_SHORTAGE', 'OVER_DELIVERED', 'UNDER_DELIVERED', 'PARTIAL_DELIVERY', 'MISSING_GRN', 'MISSING_DC', 'QUANTITY_OVERBILL', 'REJECTED_GOODS_BILLED'],
+  PO: ['MISSING_PO', 'SUPPLIER_MISMATCH', 'UNMATCHED_LINE_ITEM'],
+};
+
 async function loadExceptions() {
   try {
-    const r = await fetch(API + '/v1/reporting/exceptions?limit=100');
+    const r = await window.recordaAuth.fetchWithAuth(API + '/v1/reporting/exceptions?limit=100');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
-    allData = d.items || d.exceptions || d || [];
+    const raw = d.items || d.exceptions || d || [];
+    
+    // If not ADMIN, scope the default view to the role's domain
+    const myTypes = ROLE_EXCEPTION_TYPES[ROLE];
+    if (myTypes && ROLE !== 'ADMIN') {
+      allData = raw.filter(e => myTypes.includes(e.exception_type));
+    } else {
+      allData = raw;
+    }
+    
     document.getElementById('exc-loading').style.display = 'none';
     document.getElementById('exc-wrap').style.display = '';
     document.getElementById('exc-count').style.display = '';

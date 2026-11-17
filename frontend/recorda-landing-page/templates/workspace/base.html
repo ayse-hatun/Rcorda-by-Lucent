@@ -29,5 +29,34 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://unpkg.com/htmx.org@1.9.12"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+window.recordaAuth = {
+  token: null,
+  role: '{{ current_role }}',
+  async getToken() {
+    if (this.token) return this.token;
+    try {
+      const res = await fetch('/app/api/token');
+      if (res.ok) {
+        const d = await res.json();
+        this.token = d.token;
+        this.role = d.role;
+        return this.token;
+      }
+    } catch (e) {
+      console.warn('Auth token retrieval failed:', e);
+    }
+    return null;
+  },
+  async fetchWithAuth(url, options = {}) {
+    const t = await this.getToken();
+    options.headers = options.headers || {};
+    if (t) {
+      options.headers['Authorization'] = 'Bearer ' + t;
+    }
+    return fetch(url, options);
+  }
+};
+</script>
 {% block scripts %}{% endblock %}
 </body></html>

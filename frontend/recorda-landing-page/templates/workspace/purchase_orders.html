@@ -37,7 +37,7 @@
 <script>
 async function loadPOs() {
   try {
-    const r = await fetch('http://127.0.0.1:8000/v1/purchase-orders/?limit=100');
+    const r = await window.recordaAuth.fetchWithAuth('http://127.0.0.1:8000/v1/purchase-orders/?limit=100');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
     const rows = Array.isArray(d) ? d : (d.items || d.purchase_orders || []);

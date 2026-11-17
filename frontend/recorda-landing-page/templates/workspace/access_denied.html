@@ -1,0 +1,35 @@
+{% extends "workspace/base.html" %}
+
+{% block content %}
+<section class="ws-card" style="max-width: 680px; margin-top: 1rem;">
+  <div class="d-flex align-items-center gap-2 mb-3">
+    <span class="badge rounded-pill bg-danger-subtle text-danger px-3 py-2 fw-semibold" style="font-size: .85rem;">
+      <i class="bi bi-shield-x me-1"></i>Access Restricted
+    </span>
+    <span class="text-muted" style="font-size: .85rem;">Active Persona: <strong>{{ current_role }}</strong></span>
+  </div>
+
+  <h2 style="font-size: 1.35rem; margin-bottom: .75rem;">{{ page.title }} is not part of your role domain</h2>
+
+  <p style="color: var(--mut); line-height: 1.6; margin-bottom: 1.25rem;">
+    {% if current_role == 'FINANCE' %}
+      Accounts Payable accounts strictly handle <strong>Invoices, Price & Tax Exceptions, and 3-Way Reconciliation</strong>. Operational logistics, physical receiving, and supplier creation are restricted to Procurement and Stores to ensure internal control and fraud prevention.
+    {% elif current_role == 'STORES' %}
+      Stores & Warehouse accounts handle <strong>Deliveries, Challans, Goods Receipts (GRN), and Quantity Shortages</strong>. Financial reconciliation and supplier master records are restricted to Finance and Procurement.
+    {% elif current_role == 'PO' %}
+      Procurement accounts handle <strong>Suppliers, Purchase Orders, and Delivery Milestones</strong>. Financial reconciliation, tax clearance, and payment settlement are restricted to Finance.
+    {% else %}
+      This page is restricted to authorized roles.
+    {% endif %}
+  </p>
+
+  <div class="d-flex gap-2">
+    <a href="/app/dashboard" class="btn btn-sm btn-dark px-3 py-2" style="border-radius: 8px;">
+      <i class="bi bi-arrow-left me-1"></i>Return to Overview
+    </a>
+    <a href="/app/switch-role?role=ADMIN" class="btn btn-sm btn-outline-secondary px-3 py-2" style="border-radius: 8px;">
+      <i class="bi bi-person-badge me-1"></i>Switch to System Admin View
+    </a>
+  </div>
+</section>
+{% endblock %}

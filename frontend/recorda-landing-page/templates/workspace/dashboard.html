@@ -65,7 +65,7 @@ const PALETTE = ['#713B43','#A05C40','#C68B59','#8B6F5E','#D4A278','#5C4A3A','#E
 
 async function loadDashboard() {
   try {
-    const r = await fetch(API + '/v1/dashboard/metrics');
+    const r = await window.recordaAuth.fetchWithAuth(API + '/v1/dashboard/metrics');
     if (!r.ok) throw new Error('API returned ' + r.status);
     const d = await r.json();
 
