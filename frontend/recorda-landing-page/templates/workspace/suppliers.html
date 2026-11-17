@@ -13,6 +13,21 @@
 {% endblock %}
 
 {% block content %}
+<div class="d-flex align-items-center justify-content-between mb-3">
+  <div>
+    {% if is_read_only %}
+      <span class="badge bg-secondary-subtle text-secondary border px-2 py-1"><i class="bi bi-eye me-1"></i>Read-Only View (Vendor Master Lookup)</span>
+    {% else %}
+      <span class="badge bg-success-subtle text-success border px-2 py-1"><i class="bi bi-pencil-square me-1"></i>Procurement Management</span>
+    {% endif %}
+  </div>
+  {% if not is_read_only %}
+  <button class="btn btn-sm btn-dark" style="border-radius:8px;" disabled title="API registration active via Procurement">
+    <i class="bi bi-plus-lg me-1"></i>Add Supplier
+  </button>
+  {% endif %}
+</div>
+
 <div id="sup-loading" class="spinner-wrap">
   <div class="spinner-border spinner-border-sm text-secondary" role="status"></div> Loading suppliers…
 </div>

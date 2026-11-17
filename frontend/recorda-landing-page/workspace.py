@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import urllib.request
 from typing import Dict, List, Optional, Set
 
-from fastapi import APIRouter, Cookie, Query, Request
+from fastapi import APIRouter, Cookie, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -14,6 +15,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/app")
 tpl = Jinja2Templates(directory="templates")
+
+APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
+IS_PRODUCTION = APP_ENV == "production"
 
 # Role definitions & descriptions
 ROLES_METADATA = {
@@ -39,20 +43,20 @@ ROLES_METADATA = {
     },
 }
 
-# Standard users per role for token acquisition
-ROLE_CREDENTIALS = {
+# Development-only test credentials (strictly disabled in production)
+DEV_ROLE_CREDENTIALS = {
     "FINANCE": ("finance@recorda.local", "Recorda2026!"),
     "STORES":  ("stores@recorda.local",  "Recorda2026!"),
     "PO":      ("po@recorda.local",      "Recorda2026!"),
     "ADMIN":   ("admin@recorda.local",   "Recorda2026!"),
 }
 
-# Single source of truth for navigation with role restrictions.
-# Segregation of duties:
-# - FINANCE cannot access Suppliers, Purchase Orders, or Deliveries.
-# - STORES cannot access Suppliers, Purchase Orders, Reconciliation, or Financial Reports.
-# - PO cannot access Reconciliation execution or Financial Reports.
-# - ADMIN has full access.
+# Single source of truth for navigation.
+# Separate VIEWING from EDITING:
+# - Finance can view Suppliers, Purchase Orders, and Deliveries (read-only for 3-way match verification).
+# - Stores can view Purchase Orders (read-only to verify received quantities against orders).
+# - PO can view Deliveries and Invoice reconciliation status.
+# - Direct mutation permissions are enforced at the backend API layer.
 PAGES = [
     dict(
         key="dashboard",
@@ -63,6 +67,7 @@ PAGES = [
         title="Overview",
         summary="A live view of open exceptions and reconciliation results.",
         roles={"ADMIN", "FINANCE", "STORES", "PO"},
+        can_edit={"ADMIN", "FINANCE", "STORES", "PO"},
     ),
     dict(
         key="suppliers",
@@ -71,8 +76,9 @@ PAGES = [
         icon="bi-building",
         nav="Suppliers",
         title="Suppliers & Vendors",
-        summary="Register suppliers and maintain approved vendor records.",
-        roles={"ADMIN", "PO"},  # Strict: Hidden from Finance and Stores!
+        summary="Vendor master data. Finance has read-only lookup; Procurement manages records.",
+        roles={"ADMIN", "PO", "FINANCE"},
+        can_edit={"ADMIN", "PO"},  # Finance is strictly read-only
     ),
     dict(
         key="purchase-orders",
@@ -81,8 +87,9 @@ PAGES = [
         icon="bi-receipt",
         nav="Purchase Orders",
         title="Purchase Orders",
-        summary="Create orders with line items and monitor fulfillment progress.",
-        roles={"ADMIN", "PO"},  # Strict: Hidden from Finance and Stores!
+        summary="Procurement purchase orders and line items. Stores and Finance have read-only lookup.",
+        roles={"ADMIN", "PO", "FINANCE", "STORES"},
+        can_edit={"ADMIN", "PO"},  # Finance and Stores are strictly read-only
     ),
     dict(
         key="deliveries",
@@ -91,8 +98,9 @@ PAGES = [
         icon="bi-truck",
         nav="Deliveries",
         title="Deliveries & Gate Receipts",
-        summary="Follow dispatches, track in-transit goods, and record physical receipts.",
-        roles={"ADMIN", "STORES", "PO"},  # Hidden from Finance!
+        summary="Log dispatches, track in-transit goods, and record physical receipts.",
+        roles={"ADMIN", "STORES", "PO", "FINANCE"},
+        can_edit={"ADMIN", "STORES", "PO"},  # Finance is read-only
     ),
     dict(
         key="documents",
@@ -101,8 +109,9 @@ PAGES = [
         icon="bi-files",
         nav="Documents",
         title="Documents",
-        summary="Upload originals, review extracted fields, and verify data.",
+        summary="4-way document chain: PO, GRN, Delivery Challan, and Supplier Invoice.",
         roles={"ADMIN", "FINANCE", "STORES", "PO"},
+        can_edit={"ADMIN", "FINANCE", "STORES", "PO"},  # Upload type gated per role
     ),
     dict(
         key="reconciliation",
@@ -111,8 +120,9 @@ PAGES = [
         icon="bi-arrow-left-right",
         nav="3-Way Reconciliation",
         title="Reconciliation",
-        summary="Execute deterministic 3-way/4-way comparison across PO, GRN, and Invoice.",
-        roles={"ADMIN", "FINANCE"},  # Hidden from Stores and PO!
+        summary="3-way/4-way comparison across PO, GRN, and Invoice with tolerance checks.",
+        roles={"ADMIN", "FINANCE", "STORES", "PO"},
+        can_edit={"ADMIN", "FINANCE"},  # Finance & Admin trigger reconciliation
     ),
     dict(
         key="exceptions",
@@ -121,8 +131,9 @@ PAGES = [
         icon="bi-exclamation-diamond",
         nav="Exceptions",
         title="Exceptions Queue",
-        summary="Investigate and resolve discrepancies according to departmental responsibility.",
+        summary="All departments review exception context; resolution restricted to owning department.",
         roles={"ADMIN", "FINANCE", "STORES", "PO"},
+        can_edit={"ADMIN", "FINANCE", "STORES", "PO"},  # Exception resolution gated by type
     ),
     dict(
         key="reports",
@@ -132,7 +143,8 @@ PAGES = [
         nav="Reports",
         title="Reports & Analytics",
         summary="Reporting built on real database records and reconciliation runs.",
-        roles={"ADMIN", "FINANCE"},  # Hidden from Stores and PO!
+        roles={"ADMIN", "FINANCE", "PO"},
+        can_edit={"ADMIN", "FINANCE", "PO"},
     ),
     dict(
         key="settings",
@@ -141,8 +153,9 @@ PAGES = [
         icon="bi-gear",
         nav="Settings",
         title="System Settings",
-        summary="System configuration and platform administration.",
+        summary="Platform configuration and user role administration.",
         roles={"ADMIN"},  # Admin only!
+        can_edit={"ADMIN"},
     ),
     dict(
         key="profile",
@@ -153,6 +166,7 @@ PAGES = [
         title="User Profile",
         summary="Active session and role permissions.",
         roles={"ADMIN", "FINANCE", "STORES", "PO"},
+        can_edit={"ADMIN", "FINANCE", "STORES", "PO"},
     ),
 ]
 
@@ -173,6 +187,13 @@ _TOKEN_CACHE: Dict[str, str] = {}
 
 def get_active_role(request: Request) -> str:
     """Resolve active persona from cookie or query parameter, defaulting to FINANCE."""
+    # In production, role MUST come from authenticated session/JWT, not arbitrary cookie
+    if IS_PRODUCTION:
+        auth_role = getattr(request.state, "user_role", None)
+        if auth_role and auth_role.upper() in ROLES_METADATA:
+            return auth_role.upper()
+        return "FINANCE"
+
     param = request.query_params.get("as_role")
     if param and param.upper() in ROLES_METADATA:
         return param.upper()
@@ -189,18 +210,9 @@ def nav_groups_for_role(role: str):
         items = []
         for p in PAGES:
             if p["group"] == g_id and role in p.get("roles", set()):
-                # Tailor nav label for specific roles if appropriate
                 item_copy = dict(p)
-                if p["key"] == "documents" and role == "FINANCE":
-                    item_copy["nav"] = "Invoices"
-                    item_copy["title"] = "Supplier Invoices"
-                elif p["key"] == "documents" and role == "STORES":
-                    item_copy["nav"] = "Receipts & Challans"
-                    item_copy["title"] = "Receipts & Challans (GRN / DC)"
-                elif p["key"] == "exceptions" and role == "FINANCE":
-                    item_copy["nav"] = "Price & Tax Exceptions"
-                elif p["key"] == "exceptions" and role == "STORES":
-                    item_copy["nav"] = "Quantity Exceptions"
+                # Indicate read-only vs editable in item
+                item_copy["is_read_only"] = role not in p.get("can_edit", set())
                 items.append(item_copy)
         if items:
             groups.append(dict(id=g_id, label=label, items=items))
@@ -216,16 +228,20 @@ def render(request: Request, page: dict):
         ctx = dict(
             page=page,
             current_role=role,
+            is_production=IS_PRODUCTION,
             role_meta=ROLES_METADATA.get(role, {}),
             nav=nav_groups_for_role(role),
             crumbs=crumbs,
         )
         return tpl.TemplateResponse(request, "workspace/access_denied.html", ctx, status_code=403)
 
+    is_read_only = role not in page.get("can_edit", set())
     crumbs = [("Workspace", "/app/dashboard")] + ([] if page["key"] == "dashboard" else [(page["title"], None)])
     ctx = dict(
         page=page,
         current_role=role,
+        is_read_only=is_read_only,
+        is_production=IS_PRODUCTION,
         role_meta=ROLES_METADATA.get(role, {}),
         nav=nav_groups_for_role(role),
         crumbs=crumbs if len(crumbs) > 1 else [("Workspace", None), (page["title"], None)],
@@ -236,7 +252,12 @@ def render(request: Request, page: dict):
 
 @router.get("/switch-role", include_in_schema=False)
 def switch_role(role: str = Query("FINANCE"), redirect_to: Optional[str] = None):
-    """Switch active persona cookie and redirect."""
+    """Switch active persona cookie (development mode only)."""
+    if IS_PRODUCTION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Persona switching is disabled in production environments.",
+        )
     role = role.upper()
     if role not in ROLES_METADATA:
         role = "FINANCE"
@@ -248,13 +269,18 @@ def switch_role(role: str = Query("FINANCE"), redirect_to: Optional[str] = None)
 
 @router.get("/api/token", include_in_schema=False)
 def get_auth_token(request: Request):
-    """Deliver a valid JWT access token for the active role from the backend."""
+    """Deliver a valid JWT access token for the active role (development mode only)."""
+    if IS_PRODUCTION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Direct token acquisition endpoint is disabled in production.",
+        )
     role = get_active_role(request)
     cached = _TOKEN_CACHE.get(role)
     if cached:
         return JSONResponse(dict(token=cached, role=role))
 
-    email, password = ROLE_CREDENTIALS.get(role, ROLE_CREDENTIALS["FINANCE"])
+    email, password = DEV_ROLE_CREDENTIALS.get(role, DEV_ROLE_CREDENTIALS["FINANCE"])
     try:
         payload = json.dumps({"email": email, "password": password}).encode("utf-8")
         req = urllib.request.Request(

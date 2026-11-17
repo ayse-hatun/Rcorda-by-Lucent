@@ -24,11 +24,17 @@
 {% endblock %}
 
 {% block content %}
-<div class="filter-bar" id="filter-bar">
-  <button class="btn active" data-status="">All</button>
-  <button class="btn" data-status="OPEN">Open</button>
-  <button class="btn" data-status="RESOLVED">Resolved</button>
-  <button class="btn" data-status="ESCALATED">Escalated</button>
+<div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+  <div class="btn-group btn-group-sm" id="queue-scope">
+    <button type="button" class="btn btn-dark active" data-scope="mine">My Department Queue</button>
+    <button type="button" class="btn btn-outline-dark" data-scope="all">All Exceptions (Cross-Dept)</button>
+  </div>
+  <div class="filter-bar mb-0" id="filter-bar">
+    <button class="btn active" data-status="">All Statuses</button>
+    <button class="btn" data-status="OPEN">Open</button>
+    <button class="btn" data-status="RESOLVED">Resolved</button>
+    <button class="btn" data-status="ESCALATED">Escalated</button>
+  </div>
 </div>
 
 <div id="exc-loading" class="spinner-wrap">
@@ -40,7 +46,7 @@
   <table class="table table-hover mb-0">
     <thead>
       <tr>
-        <th>Type</th><th>Severity</th><th>PO Number</th><th>Supplier</th><th>Status</th><th>Created</th>
+        <th>Type</th><th>Severity</th><th>PO Number</th><th>Supplier</th><th>Status</th><th>Resolution Authority</th><th>Created</th>
       </tr>
     </thead>
     <tbody id="exc-tbody"></tbody>
@@ -49,7 +55,7 @@
 <p id="exc-count" style="color:var(--mut);font-size:.85rem;display:none"></p>
 
 <div class="chart-card" id="exc-chart-wrap" style="display:none">
-  <h2><i class="bi bi-pie-chart-fill" style="color:var(--maroon)"></i> By Type</h2>
+  <h2><i class="bi bi-pie-chart-fill" style="color:var(--maroon)"></i> Breakdown by Type</h2>
   <canvas id="chart-exc" height="200"></canvas>
 </div>
 {% endblock %}
@@ -58,26 +64,50 @@
 <script>
 const API = 'http://127.0.0.1:8000';
 const PALETTE = ['#713B43','#A05C40','#C68B59','#8B6F5E','#D4A278','#5C4A3A','#E8C8A0','#6B5248'];
-let allData = [];
+const ROLE = '{{ current_role }}';
+const ROLE_EXCEPTION_TYPES = {
+  FINANCE: ['PRICE_VARIANCE', 'CALCULATION_DISCREPANCY', 'CALCULATION_MISMATCH', 'TAX_DISCREPANCY', 'TOTAL_MISMATCH', 'DUPLICATE_INVOICE', 'NON_USD_CURRENCY'],
+  STORES: ['OVER_BILLED_QUANTITY', 'QUANTITY_SHORTAGE', 'OVER_DELIVERED', 'UNDER_DELIVERED', 'PARTIAL_DELIVERY', 'MISSING_GRN', 'MISSING_DC', 'QUANTITY_OVERBILL', 'REJECTED_GOODS_BILLED'],
+  PO: ['MISSING_PO', 'SUPPLIER_MISMATCH', 'UNMATCHED_LINE_ITEM'],
+};
+
+let rawExceptions = [];
+let activeScope = 'mine';
+let activeStatus = '';
 let chartInst = null;
 
 function fmt(dt){ return dt ? new Date(dt).toLocaleDateString() : '—'; }
 
+function getOwningRole(excType) {
+  for (const [r, types] of Object.entries(ROLE_EXCEPTION_TYPES)) {
+    if (types.includes(excType)) return r;
+  }
+  return 'ADMIN';
+}
+
 function renderTable(rows) {
   const tbody = document.getElementById('exc-tbody');
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4" style="color:var(--mut)">No exceptions found.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4" style="color:var(--mut)">No exceptions in this view.</td></tr>';
     return;
   }
-  tbody.innerHTML = rows.map(e => `
-    <tr>
+  tbody.innerHTML = rows.map(e => {
+    const owner = getOwningRole(e.exception_type);
+    const canResolve = ROLE === 'ADMIN' || owner === ROLE;
+    const authBadge = canResolve
+      ? `<span class="badge bg-success-subtle text-success border" style="font-size:.72rem;"><i class="bi bi-check-circle me-1"></i>${owner} (Can Resolve)</span>`
+      : `<span class="badge bg-light text-muted border" style="font-size:.72rem;"><i class="bi bi-lock me-1"></i>${owner} (View Only)</span>`;
+
+    return `<tr>
       <td><code style="font-size:.8rem">${e.exception_type ?? '—'}</code></td>
       <td><span class="badge-sev badge-${e.severity}">${e.severity ?? '—'}</span></td>
       <td>${e.po_number ?? '—'}</td>
       <td>${e.supplier_name ?? '—'}</td>
       <td><span class="badge-status badge-${e.status}">${e.status ?? '—'}</span></td>
+      <td>${authBadge}</td>
       <td>${fmt(e.created_at)}</td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 }
 
 function renderChart(rows) {
@@ -94,40 +124,35 @@ function renderChart(rows) {
   });
 }
 
-function applyFilter(status) {
-  const rows = status ? allData.filter(e => e.status === status) : allData;
+function applyFilters() {
+  const myTypes = ROLE_EXCEPTION_TYPES[ROLE] || [];
+  let rows = rawExceptions;
+
+  if (activeScope === 'mine' && ROLE !== 'ADMIN') {
+    rows = rows.filter(e => myTypes.includes(e.exception_type));
+  }
+
+  if (activeStatus) {
+    rows = rows.filter(e => e.status === activeStatus);
+  }
+
   renderTable(rows);
   renderChart(rows);
-  document.getElementById('exc-count').textContent = `${rows.length} exception${rows.length!==1?'s':''} shown`;
+  document.getElementById('exc-count').textContent = `${rows.length} exception${rows.length!==1?'s':''} displayed (${activeScope === 'mine' && ROLE !== 'ADMIN' ? 'My Department Queue' : 'All Departments'})`;
 }
-
-const ROLE = '{{ current_role }}';
-const ROLE_EXCEPTION_TYPES = {
-  FINANCE: ['PRICE_VARIANCE', 'CALCULATION_DISCREPANCY', 'CALCULATION_MISMATCH', 'TAX_DISCREPANCY', 'TOTAL_MISMATCH', 'DUPLICATE_INVOICE', 'NON_USD_CURRENCY'],
-  STORES: ['OVER_BILLED_QUANTITY', 'QUANTITY_SHORTAGE', 'OVER_DELIVERED', 'UNDER_DELIVERED', 'PARTIAL_DELIVERY', 'MISSING_GRN', 'MISSING_DC', 'QUANTITY_OVERBILL', 'REJECTED_GOODS_BILLED'],
-  PO: ['MISSING_PO', 'SUPPLIER_MISMATCH', 'UNMATCHED_LINE_ITEM'],
-};
 
 async function loadExceptions() {
   try {
     const r = await window.recordaAuth.fetchWithAuth(API + '/v1/reporting/exceptions?limit=100');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
-    const raw = d.items || d.exceptions || d || [];
-    
-    // If not ADMIN, scope the default view to the role's domain
-    const myTypes = ROLE_EXCEPTION_TYPES[ROLE];
-    if (myTypes && ROLE !== 'ADMIN') {
-      allData = raw.filter(e => myTypes.includes(e.exception_type));
-    } else {
-      allData = raw;
-    }
+    rawExceptions = d.items || d.exceptions || d || [];
     
     document.getElementById('exc-loading').style.display = 'none';
     document.getElementById('exc-wrap').style.display = '';
     document.getElementById('exc-count').style.display = '';
     document.getElementById('exc-chart-wrap').style.display = '';
-    applyFilter('');
+    applyFilters();
   } catch(e) {
     document.getElementById('exc-loading').style.display = 'none';
     const el = document.getElementById('exc-err');
@@ -141,7 +166,21 @@ document.getElementById('filter-bar').addEventListener('click', function(e) {
   if (!btn) return;
   document.querySelectorAll('#filter-bar .btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-  applyFilter(btn.dataset.status);
+  activeStatus = btn.dataset.status;
+  applyFilters();
+});
+
+document.getElementById('queue-scope').addEventListener('click', function(e) {
+  const btn = e.target.closest('[data-scope]');
+  if (!btn) return;
+  document.querySelectorAll('#queue-scope button').forEach(b => {
+    b.classList.remove('btn-dark', 'active');
+    b.classList.add('btn-outline-dark');
+  });
+  btn.classList.remove('btn-outline-dark');
+  btn.classList.add('btn-dark', 'active');
+  activeScope = btn.dataset.scope;
+  applyFilters();
 });
 
 loadExceptions();

@@ -18,6 +18,29 @@
 {% endblock %}
 
 {% block content %}
+<div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+  <div class="d-flex align-items-center gap-2">
+    <div class="btn-group btn-group-sm" id="doc-type-filter">
+      <button type="button" class="btn btn-outline-secondary active" data-type="">All Documents</button>
+      <button type="button" class="btn btn-outline-secondary" data-type="SUPPLIER_INVOICE">Invoices</button>
+      <button type="button" class="btn btn-outline-secondary" data-type="GOODS_RECEIPT_NOTE">GRNs</button>
+      <button type="button" class="btn btn-outline-secondary" data-type="DELIVERY_CHALLAN">Challans</button>
+      <button type="button" class="btn btn-outline-secondary" data-type="PURCHASE_ORDER">Purchase Orders</button>
+    </div>
+  </div>
+  <div>
+    {% if current_role == 'FINANCE' %}
+      <span class="badge bg-warning-subtle text-dark border px-2 py-1"><i class="bi bi-upload me-1"></i>Upload Permission: Supplier Invoices Only</span>
+    {% elif current_role == 'STORES' %}
+      <span class="badge bg-info-subtle text-dark border px-2 py-1"><i class="bi bi-upload me-1"></i>Upload Permission: GRN & DC Only</span>
+    {% elif current_role == 'PO' %}
+      <span class="badge bg-primary-subtle text-dark border px-2 py-1"><i class="bi bi-upload me-1"></i>Upload Permission: Purchase Orders Only</span>
+    {% else %}
+      <span class="badge bg-success-subtle text-dark border px-2 py-1"><i class="bi bi-shield-check me-1"></i>Upload Permission: All Documents (Admin)</span>
+    {% endif %}
+  </div>
+</div>
+
 <div id="doc-loading" class="spinner-wrap">
   <div class="spinner-border spinner-border-sm text-secondary" role="status"></div> Loading documents…
 </div>
@@ -25,7 +48,7 @@
 <div class="data-wrap" id="doc-wrap" style="display:none">
   <table class="table table-hover mb-0">
     <thead>
-      <tr><th>Filename</th><th>Type</th><th>Status</th><th>File Size</th><th>Uploaded</th></tr>
+      <tr><th>Filename</th><th>Type</th><th>Status</th><th>File Size</th><th>Uploaded</th><th>Department Access</th></tr>
     </thead>
     <tbody id="doc-tbody"></tbody>
   </table>
@@ -36,40 +59,51 @@
 {% block scripts %}
 <script>
 const ROLE = '{{ current_role }}';
-const ROLE_DOC_TYPES = {
+const UPLOAD_PERMISSIONS = {
   FINANCE: ['SUPPLIER_INVOICE'],
   STORES: ['GOODS_RECEIPT_NOTE', 'DELIVERY_CHALLAN'],
   PO: ['PURCHASE_ORDER'],
+  ADMIN: ['PURCHASE_ORDER', 'GOODS_RECEIPT_NOTE', 'DELIVERY_CHALLAN', 'SUPPLIER_INVOICE'],
 };
+
+let allDocs = [];
+
+function renderDocTable(rows) {
+  const fmt = dt => dt ? new Date(dt).toLocaleDateString() : '—';
+  const fmtSize = b => b ? (b < 1024 ? b+'B' : b < 1048576 ? (b/1024).toFixed(1)+'KB' : (b/1048576).toFixed(2)+'MB') : '—';
+  const allowedUploads = UPLOAD_PERMISSIONS[ROLE] || [];
+  
+  document.getElementById('doc-tbody').innerHTML = rows.length
+    ? rows.map(doc => {
+        const canManage = ROLE === 'ADMIN' || allowedUploads.includes(doc.document_type);
+        const actionBadge = canManage
+          ? '<span class="badge bg-success-subtle text-success border" style="font-size:.72rem;">Verify & Correct</span>'
+          : '<span class="badge bg-light text-muted border" style="font-size:.72rem;">View Only</span>';
+
+        return `<tr>
+          <td><i class="bi bi-file-earmark-text" style="color:var(--maroon);margin-right:.35rem"></i>${doc.original_filename ?? doc.filename ?? '—'}</td>
+          <td><span class="badge-dtype">${doc.document_type ?? '—'}</span></td>
+          <td><span class="badge-dstatus badge-${doc.status ?? ''}">${doc.status ?? '—'}</span></td>
+          <td>${fmtSize(doc.file_size)}</td>
+          <td>${fmt(doc.uploaded_at ?? doc.created_at)}</td>
+          <td>${actionBadge}</td>
+        </tr>`;
+      }).join('')
+    : '<tr><td colspan="6" class="text-center py-4" style="color:var(--mut)">No documents matching this filter.</td></tr>';
+  document.getElementById('doc-count').textContent = `${rows.length} document${rows.length!==1?'s':''}`;
+}
 
 async function loadDocuments() {
   try {
     const r = await window.recordaAuth.fetchWithAuth('http://127.0.0.1:8000/v1/documents/?limit=100');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
-    let rows = Array.isArray(d) ? d : (d.items || d.documents || []);
-
-    // Filter to role domain unless ADMIN
-    const allowedTypes = ROLE_DOC_TYPES[ROLE];
-    if (allowedTypes && ROLE !== 'ADMIN') {
-      rows = rows.filter(doc => allowedTypes.includes(doc.document_type));
-    }
+    allDocs = Array.isArray(d) ? d : (d.items || d.documents || []);
 
     document.getElementById('doc-loading').style.display = 'none';
     document.getElementById('doc-wrap').style.display = '';
     document.getElementById('doc-count').style.display = '';
-    const fmt = dt => dt ? new Date(dt).toLocaleDateString() : '—';
-    const fmtSize = b => b ? (b < 1024 ? b+'B' : b < 1048576 ? (b/1024).toFixed(1)+'KB' : (b/1048576).toFixed(2)+'MB') : '—';
-    document.getElementById('doc-tbody').innerHTML = rows.length
-      ? rows.map(doc=>`<tr>
-          <td><i class="bi bi-file-earmark-text" style="color:var(--maroon);margin-right:.35rem"></i>${doc.original_filename ?? doc.filename ?? '—'}</td>
-          <td><span class="badge-dtype">${doc.document_type ?? '—'}</span></td>
-          <td><span class="badge-dstatus badge-${doc.status ?? ''}">${doc.status ?? '—'}</span></td>
-          <td>${fmtSize(doc.file_size)}</td>
-          <td>${fmt(doc.uploaded_at ?? doc.created_at)}</td>
-        </tr>`).join('')
-      : '<tr><td colspan="5" class="text-center py-4" style="color:var(--mut)">No documents matching your role queue.</td></tr>';
-    document.getElementById('doc-count').textContent = `${rows.length} document${rows.length!==1?'s':''}`;
+    renderDocTable(allDocs);
   } catch(e) {
     document.getElementById('doc-loading').style.display = 'none';
     const el = document.getElementById('doc-err');
@@ -77,6 +111,17 @@ async function loadDocuments() {
     el.textContent = 'Could not load documents — backend offline? (' + e.message + ')';
   }
 }
+
+document.getElementById('doc-type-filter').addEventListener('click', function(e) {
+  const btn = e.target.closest('button[data-type]');
+  if (!btn) return;
+  document.querySelectorAll('#doc-type-filter button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  const t = btn.dataset.type;
+  const filtered = t ? allDocs.filter(d => d.document_type === t) : allDocs;
+  renderDocTable(filtered);
+});
+
 loadDocuments();
 </script>
 {% endblock %}
