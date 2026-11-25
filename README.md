@@ -18,6 +18,14 @@ Recorda is an automated procurement audit and financial reconciliation backend d
 - **Durable Exception Management:** Discrepancy projection into lifecycle-managed exceptions (`OPEN` → `UNDER_REVIEW` → `RESOLVED` / `REJECTED` / `REOPENED`) with financial exposure calculations.
 
 ---
+<img width="1900" height="851" alt="image" src="https://github.com/user-attachments/assets/b0be219f-8ff3-4813-9da8-2be9d7b68bf6" />
+
+<img width="521" height="189" alt="image" src="https://github.com/user-attachments/assets/21ca9d9d-581e-44df-a082-17f09ca0dd96" />
+
+<img width="480" height="255" alt="image" src="https://github.com/user-attachments/assets/a9cdc897-d9ee-47c0-8518-81ff7caf8911" />
+
+<img width="496" height="410" alt="image" src="https://github.com/user-attachments/assets/d0c9f02a-f4d5-4944-b9e0-694d0d5f2cc8" />
+<img width="948" height="231" alt="image" src="https://github.com/user-attachments/assets/91c79216-4cb4-4f8d-86d2-a8285fb67374" />
 
 ## Architecture Overview
 
