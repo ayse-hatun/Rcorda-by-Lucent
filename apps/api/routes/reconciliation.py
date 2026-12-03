@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from apps.api.auth.deps import require_document_access, require_roles
+from apps.api.auth.roles import AuthRole
 from apps.api.database import get_db
 from apps.api.schemas import (
     ReconcileTransactionRequest,
@@ -25,7 +27,7 @@ from apps.api.services.reconciliation_service import (
     UnapprovedDocumentError,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_roles(AuthRole.FINANCE))])
 logger = logging.getLogger(__name__)
 
 
@@ -38,16 +40,18 @@ def get_reconciliation_service(db: Session = Depends(get_db)) -> ReconciliationS
     response_model=ReconciliationRunResponse,
     status_code=status.HTTP_200_OK,
     summary="Execute deterministic 3-way/4-way reconciliation on a transaction chain",
+    dependencies=[Depends(require_document_access)],
 )
 def reconcile_document(
     document_id: uuid.UUID,
     payload: Optional[ReconcileTransactionRequest] = None,
+    auth_actor: str = Depends(require_document_access),
     service: ReconciliationService = Depends(get_reconciliation_service),
 ):
     tolerance = None
-    actor = "SYSTEM"
+    # The authenticated user is always recorded as the actor.
+    actor = auth_actor
     if payload:
-        actor = payload.actor or "SYSTEM"
         tolerance = ToleranceConfig(
             price_tolerance_pct=payload.tolerance_price_pct or 0,
             price_tolerance_flat_usd=payload.tolerance_price_usd or 0,

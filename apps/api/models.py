@@ -86,10 +86,31 @@ class PurchaseOrder(Base):
         Numeric(18, 4), nullable=False, default=Decimal("0.0000")
     )
     currency: Mapped[str] = mapped_column(
-        String(8), nullable=False, default="USD", server_default="USD"
+        String(8), nullable=False, default="PKR", server_default="PKR"
     )
     status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="ISSUED", index=True
+        String(32), nullable=False, default="SUBMITTED", index=True
+    )
+    revision_number: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True
+    )
+    case_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("cases.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    rejection_reason: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True
+    )
+    approved_by: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True
+    )
+    approved_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -116,6 +137,49 @@ class PurchaseOrder(Base):
     )
     exceptions: Mapped[List["Exception"]] = relationship(
         "Exception", back_populates="purchase_order"
+    )
+    case: Mapped[Optional["Case"]] = relationship(
+        "Case", foreign_keys=[case_id]
+    )
+    reviews: Mapped[List["PurchaseOrderReview"]] = relationship(
+        "PurchaseOrderReview",
+        back_populates="purchase_order",
+        cascade="all, delete-orphan",
+        order_by="PurchaseOrderReview.created_at",
+    )
+
+
+class PurchaseOrderReview(Base):
+    """Immutable audit trail of a Purchase Order submission, revision, or Finance review decision."""
+
+    __tablename__ = "purchase_order_reviews"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    purchase_order_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("purchase_orders.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    revision_number: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    action: Mapped[str] = mapped_column(
+        String(32), nullable=False
+    )  # SUBMITTED, REJECTED, RESUBMITTED, APPROVED
+    actor_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    actor_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    actor_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    snapshot_data: Mapped[Optional[dict]] = mapped_column(JSON_TYPE, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    purchase_order: Mapped["PurchaseOrder"] = relationship(
+        "PurchaseOrder", back_populates="reviews"
     )
 
 
@@ -188,6 +252,12 @@ class Document(Base):
         nullable=True,
         index=True,
     )
+    case_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("cases.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     supplier_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("suppliers.id", ondelete="SET NULL"),
@@ -220,6 +290,9 @@ class Document(Base):
     )
     supplier: Mapped[Optional["Supplier"]] = relationship(
         "Supplier", back_populates="documents"
+    )
+    case: Mapped[Optional["Case"]] = relationship(
+        "Case", back_populates="documents", foreign_keys="Document.case_id"
     )
     extracted_data: Mapped[Optional["ExtractedDocumentData"]] = relationship(
         "ExtractedDocumentData",
@@ -349,7 +422,7 @@ class Exception(Base):
         Numeric(18, 4), nullable=False, default=Decimal("0.0000")
     )
     currency: Mapped[str] = mapped_column(
-        String(8), nullable=False, default="USD", server_default="USD"
+        String(8), nullable=False, default="PKR", server_default="PKR"
     )
     po_present: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     grn_present: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -945,7 +1018,7 @@ class ReconciliationDiscrepancy(Base):
     expected_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
     actual_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
     delta_value: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
-    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="PKR")
     amount_at_risk: Mapped[Decimal] = mapped_column(
         Numeric(18, 4), nullable=False, default=Decimal("0.0000")
     )
@@ -1007,7 +1080,7 @@ class ReconciliationException(Base):
         Numeric(18, 4), nullable=False, default=Decimal("0.0000")
     )
     currency: Mapped[str] = mapped_column(
-        String(8), nullable=False, default="USD", server_default="USD"
+        String(8), nullable=False, default="PKR", server_default="PKR"
     )
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="OPEN", server_default="OPEN", index=True
@@ -1086,3 +1159,222 @@ class ReconciliationExceptionHistory(Base):
         "ReconciliationException", back_populates="history"
     )
 
+
+class User(Base):
+    """Internal application user for role-based authentication (MVP RBAC)."""
+
+    __tablename__ = "users"
+
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('ADMIN', 'PO', 'STORES', 'FINANCE')",
+            name="ck_users_role_values",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=func.true()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    refresh_tokens: Mapped[List["RefreshToken"]] = relationship(
+        "RefreshToken",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+
+class Case(Base):
+    """A reconciliation case - one PO paired with its chain of documents."""
+
+    __tablename__ = "cases"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    case_number: Mapped[str] = mapped_column(
+        String(32), nullable=False, unique=True, index=True
+    )  # e.g. CASE-0001
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    po_number: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="OPEN", index=True
+    )  # OPEN, MATCHED, EXCEPTION, CLOSED
+    reconciliation_run_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("reconciliation_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    closed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    closed_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    close_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    close_mode: Mapped[Optional[str]] = mapped_column(
+        String(32), nullable=True
+    )  # MATCHED, EXCEPTIONS_ACCEPTED
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    # Relationships
+    documents: Mapped[List["Document"]] = relationship(
+        "Document", back_populates="case", foreign_keys="Document.case_id"
+    )
+    reconciliation_run: Mapped[Optional["ReconciliationRun"]] = relationship(
+        "ReconciliationRun"
+    )
+    review_claims: Mapped[List["CaseReviewClaim"]] = relationship(
+        "CaseReviewClaim",
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="CaseReviewClaim.created_at",
+    )
+    audit_events: Mapped[List["CaseAuditEvent"]] = relationship(
+        "CaseAuditEvent",
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="CaseAuditEvent.created_at",
+    )
+
+
+class CaseReviewClaim(Base):
+    """Admin-gated request to correct a document locked inside a case."""
+
+    __tablename__ = "case_review_claims"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("cases.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    document_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("documents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PENDING", index=True
+    )  # PENDING, APPROVED, REJECTED, USED
+    requested_by_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    requested_by_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    requested_by_role: Mapped[str] = mapped_column(String(16), nullable=False)
+    reviewed_by_email: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
+    )
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    review_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    # Relationships
+    case: Mapped["Case"] = relationship("Case", back_populates="review_claims")
+    document: Mapped[Optional["Document"]] = relationship("Document")
+
+
+class CaseAuditEvent(Base):
+    """Immutable, user-visible audit trail for case-level actions."""
+
+    __tablename__ = "case_audit_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("cases.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    document_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("documents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    actor_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    actor_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    actor_role: Mapped[str] = mapped_column(String(16), nullable=False)
+    details: Mapped[Optional[Dict[str, Any]]] = mapped_column(
+        JSON_TYPE, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    # Relationships
+    case: Mapped["Case"] = relationship("Case", back_populates="audit_events")
+
+
+class RefreshToken(Base):
+    """Server-side refresh token record enabling rotation and revocation."""
+
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    issued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    replaced_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), nullable=True)
+
+    # Relationships
+    user: Mapped["User"] = relationship("User", back_populates="refresh_tokens")

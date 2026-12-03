@@ -4,6 +4,7 @@ Orchestrates structured data extraction from OCR results, persists extraction ru
 in PostgreSQL, enforces validation and field provenance, and manages versioning.
 """
 
+from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 import uuid
@@ -15,8 +16,10 @@ from apps.api.models import (
     Document,
     DocumentClassification,
     DocumentExtraction,
+    DocumentVerification,
     ExtractedDocumentData,
     OcrRun,
+    VerificationCorrection,
 )
 from apps.api.services.ocr_service import DocumentNotFoundError
 from packages.extraction import (
@@ -26,6 +29,7 @@ from packages.extraction import (
     SupplierInvoiceExtractor,
 )
 from packages.extraction.base import BaseExtractor, ExtractionOutput
+from packages.extraction.validation import as_decimal, reconcile_and_complete_totals, validate_output
 
 
 class DocumentExtractionServiceError(Exception):
@@ -101,10 +105,27 @@ class DocumentExtractionService:
             ).scalars().first()
 
             if not ocr_run:
-                raise OcrRunMissingError(
-                    f"No completed OCR run found for document '{document_id}'. "
-                    "Execute OCR prior to structured data extraction."
+                # No OCR run yet - run it automatically now
+                import logging as _log
+                _log.getLogger(__name__).info(
+                    "No OCR run for document %s - running OCR automatically.", document_id
                 )
+                try:
+                    from apps.api.services.ocr_service import DocumentOcrService
+                    from apps.api.storage import get_storage_service, FileNotFoundInStorageError
+                    _storage = get_storage_service()
+                    _ocr_svc = DocumentOcrService(self.db, _storage)
+                    ocr_run = _ocr_svc.run_ocr(document_id)
+                except FileNotFoundInStorageError as _fe:
+                    raise OcrRunMissingError(
+                        f"No completed OCR run found. Document '{document_id}' has no stored file. "
+                        "The source PDF may have been deleted. Re-upload the document."
+                    ) from _fe
+                except Exception as _ocr_exc:
+                    raise OcrRunMissingError(
+                        f"No OCR run found for document '{document_id}' and auto-OCR failed: {_ocr_exc}. "
+                        "Run OCR manually first."
+                    ) from _ocr_exc
 
         # 3. Resolve Document Type
         target_type = None
@@ -140,18 +161,110 @@ class DocumentExtractionService:
         extractor = self._extractors[target_type]
 
         # 5. Prepare OCR Page Payloads
-        pages_payload = [
-            {
-                "page_number": p.page_number,
-                "raw_text": p.raw_text,
-                "text_blocks": p.text_blocks,
-                "confidence_score": p.confidence_score,
-            }
-            for p in ocr_run.pages
-        ]
+        # Use page raw_text when available; fall back to the run's full_text
+        # on page 1 when pages weren't stored (e.g. older OCR runs).
+        # If the OCR text is completely empty, re-run OCR automatically.
+        ocr_full_text = ocr_run.full_text or ""
+        pages_have_text = any((p.raw_text or "").strip() for p in ocr_run.pages) if ocr_run.pages else False
+
+        if not ocr_full_text.strip() and not pages_have_text:
+            # Empty OCR - re-run it now before extracting
+            import logging as _log
+            _log.getLogger(__name__).warning(
+                "OCR run %s for document %s has empty text - re-running OCR.",
+                ocr_run.id, document_id
+            )
+            try:
+                from apps.api.services.ocr_service import DocumentOcrService
+                from apps.api.storage import get_storage_service
+                _storage = get_storage_service()
+                _ocr_svc = DocumentOcrService(self.db, _storage)
+                ocr_run = _ocr_svc.run_ocr(document_id)
+                ocr_full_text = ocr_run.full_text or ""
+            except Exception as _ocr_exc:
+                _log.getLogger(__name__).error(
+                    "OCR re-run failed for document %s: %s", document_id, _ocr_exc
+                )
+
+        if ocr_run.pages:
+            pages_payload = [
+                {
+                    "page_number": p.page_number,
+                    "raw_text": p.raw_text or "",
+                    "text_blocks": p.text_blocks,
+                    "confidence_score": p.confidence_score,
+                }
+                for p in ocr_run.pages
+            ]
+            # If page-level text is empty but full_text has content, use full_text on page 1
+            if not any(p.get("raw_text", "").strip() for p in pages_payload) and ocr_full_text.strip():
+                pages_payload = [{"page_number": 1, "raw_text": ocr_full_text,
+                                   "text_blocks": None, "confidence_score": ocr_run.confidence_score}]
+        else:
+            pages_payload = [
+                {
+                    "page_number": 1,
+                    "raw_text": ocr_full_text,
+                    "text_blocks": None,
+                    "confidence_score": ocr_run.confidence_score,
+                }
+            ]
 
         # 6. Execute Extraction
         output: ExtractionOutput = extractor.extract(pages_payload)
+
+        # 6a. Enforce mathematical integrity across line items and totals
+        reconcile_and_complete_totals(output.fields, output.line_items, target_type)
+        output.warnings = validate_output(target_type, output.fields, output.line_items)
+        output.needs_human_review = bool(output.warnings)
+
+        # 6b. LLM post-pass - fills gaps and corrects wrong values when the
+        # regex extractor flagged for review or any required field is None/suspicious.
+        # Skipped silently when OPENROUTER_API_KEY is not configured.
+        _required_fields = {
+            "PURCHASE_ORDER":     {"po_number", "supplier_name", "grand_total"},
+            "SUPPLIER_INVOICE":   {"invoice_number", "grand_total"},
+            "DELIVERY_CHALLAN":   {"dc_number"},
+            "GOODS_RECEIPT_NOTE": {"grn_number"},
+        }
+        _missing = any(
+            not output.fields.get(f)
+            for f in _required_fields.get(target_type, set())
+        )
+        _gt = as_decimal(output.fields.get("grand_total"))
+        _is_suspicious_total = target_type in ("PURCHASE_ORDER", "SUPPLIER_INVOICE") and (
+            _gt is None or _gt <= 1
+        )
+        # Always call LLM when key is set and anything is missing, suspicious, or flagged
+        _should_llm = _missing or _is_suspicious_total or not output.line_items or output.needs_human_review
+
+        if _should_llm:
+            try:
+                from packages.extraction.llm_extractor import llm_extract
+                from apps.api.config import load_settings
+                _api_key = load_settings().openrouter_api_key
+                # Use the OCR full_text directly - more reliable than joining page payloads
+                full_text = ocr_full_text or "\n\n".join(
+                    p.get("raw_text", "") for p in pages_payload if p.get("raw_text")
+                )
+                merged_fields, merged_items, used = llm_extract(
+                    doc_type=target_type,
+                    ocr_text=full_text,
+                    existing_fields=output.fields,
+                    existing_line_items=output.line_items,
+                    api_key=_api_key,
+                )
+                if used:
+                    reconcile_and_complete_totals(merged_fields, merged_items, target_type)
+                    output.fields = merged_fields
+                    output.line_items = merged_items
+                    output.warnings = validate_output(
+                        target_type, output.fields, output.line_items
+                    )
+                    output.needs_human_review = bool(output.warnings)
+            except Exception as _llm_exc:
+                import logging as _log
+                _log.getLogger(__name__).warning("LLM extraction failed (non-fatal): %s", _llm_exc)
 
         # 7. Compute next run_number for versioning
         latest_ext = self.db.execute(
@@ -177,6 +290,10 @@ class DocumentExtractionService:
             needs_human_review=output.needs_human_review,
         )
         self.db.add(extraction_record)
+        # Flush so extraction_record.id is assigned in the database before it
+        # is used as a foreign key below (prevents NOT NULL violation on
+        # document_verifications.extraction_id when refreshing an active session).
+        self.db.flush()
 
         # 9. Also update/populate ExtractedDocumentData for backwards compatibility
         if not doc.extracted_data:
@@ -203,6 +320,29 @@ class DocumentExtractionService:
                     break
         if not doc.po_reference and output.fields.get("po_reference"):
             doc.po_reference = output.fields["po_reference"]
+
+        # 10. Refresh an un-edited active verification session so the review
+        # workspace reflects the latest extraction instead of a stale clone.
+        # Sessions the reviewer already corrected are left untouched.
+        active_verification = self.db.execute(
+            select(DocumentVerification)
+            .where(
+                DocumentVerification.document_id == document_id,
+                DocumentVerification.status.in_(["PENDING_REVIEW", "IN_REVIEW"]),
+            )
+            .order_by(desc(DocumentVerification.created_at))
+        ).scalars().first()
+        if active_verification:
+            has_corrections = self.db.execute(
+                select(VerificationCorrection.id)
+                .where(VerificationCorrection.verification_id == active_verification.id)
+                .limit(1)
+            ).scalar_one_or_none()
+            if has_corrections is None:
+                active_verification.extraction_id = extraction_record.id
+                active_verification.verified_fields = deepcopy(output.fields)
+                active_verification.verified_line_items = deepcopy(output.line_items)
+                active_verification.version = (active_verification.version or 1) + 1
 
         self.db.commit()
         self.db.refresh(extraction_record)

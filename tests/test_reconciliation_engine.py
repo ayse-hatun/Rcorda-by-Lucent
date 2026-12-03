@@ -496,7 +496,7 @@ def test_reconciliation_missing_po(client):
 
 
 def test_reconciliation_non_usd_currency_rejected(client):
-    """Test documents with non-USD currency flag NON_USD_CURRENCY."""
+    """Test documents with unsupported currency (e.g. EUR) flag UNSUPPORTED_CURRENCY."""
     po_id = _create_verified_document(
         client,
         doc_type="PURCHASE_ORDER",
@@ -511,7 +511,40 @@ def test_reconciliation_non_usd_currency_rejected(client):
 
     assert data["status"] == "FAIL"
     types = [d["discrepancy_type"] for d in data["discrepancies"]]
-    assert "NON_USD_CURRENCY" in types
+    assert "UNSUPPORTED_CURRENCY" in types
+
+
+def test_reconciliation_pkr_currency_accepted(client):
+    """Test Pakistani procurement documents in PKR pass 3-way reconciliation cleanly."""
+    po_id = _create_verified_document(
+        client,
+        doc_type="PURCHASE_ORDER",
+        doc_number="PO-PKR-901",
+        fields={"po_number": "PO-PKR-901", "supplier_name": "Metals & Alloys Global", "currency": "PKR", "subtotal": "50000.00", "tax_amount": "9000.00", "grand_total": "59000.00"},
+        line_items=[{"item_code": "STL-01", "item_description": "Steel Sheet", "quantity": "50", "unit_price": "1000.00", "line_total": "50000.00"}],
+    )
+    grn_id = _create_verified_document(
+        client,
+        doc_type="GOODS_RECEIPT_NOTE",
+        doc_number="GRN-PKR-901",
+        fields={"grn_number": "GRN-PKR-901", "po_reference": "PO-PKR-901", "supplier_name": "Metals & Alloys Global", "currency": "PKR"},
+        line_items=[{"item_code": "STL-01", "item_description": "Steel Sheet", "received_quantity": "50", "accepted_quantity": "50", "rejected_quantity": "0"}],
+    )
+    inv_id = _create_verified_document(
+        client,
+        doc_type="SUPPLIER_INVOICE",
+        doc_number="INV-PKR-901",
+        fields={"invoice_number": "INV-PKR-901", "po_reference": "PO-PKR-901", "supplier_name": "Metals & Alloys Global", "currency": "PKR", "subtotal": "50000.00", "tax_amount": "9000.00", "grand_total": "59000.00"},
+        line_items=[{"item_code": "STL-01", "item_description": "Steel Sheet", "quantity": "50", "unit_price": "1000.00", "line_total": "50000.00"}],
+    )
+    assert grn_id and inv_id
+
+    resp = client.post(f"/v1/documents/{po_id}/reconcile", json={"allow_missing_dc": True})
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["status"] == "PASS"
+    assert data["discrepancies"] == []
 
 
 def test_reconciliation_supplier_mismatch(client):

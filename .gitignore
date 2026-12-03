@@ -59,4 +59,9 @@ Thumbs.db
 # Planning and Internal Specs (Local Only)
 requirement/
 PROJECT_CONTEXT.md
+extra/
+data/
+logs-web.txt
+*.zip
+scripts/test_*.txt
 

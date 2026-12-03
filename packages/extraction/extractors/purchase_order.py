@@ -1,25 +1,19 @@
-"""Purchase Order structured data extractor."""
+"""Purchase Order structured data extractor - uses shared extraction helpers."""
 
-from decimal import Decimal
-import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List
 
 from packages.extraction.base import (
-    BaseExtractor,
-    ExtractionOutput,
-    ExtractionWarning,
-    FieldProvenance,
+    BaseExtractor, ExtractionOutput, ExtractionWarning, FieldProvenance,
 )
-from packages.extraction.normalizers import (
-    normalize_currency_code,
-    normalize_whitespace,
-    parse_date_value,
-    parse_decimal_value,
+from packages.extraction.helpers import (
+    page_lines,
+    extract_doc_number, extract_supplier, extract_date,
+    extract_currency, extract_amount, extract_line_items_table,
 )
+from packages.extraction.validation import validate_output
 
 
 class PurchaseOrderExtractor(BaseExtractor):
-    """Deterministic, rule-based extractor for Purchase Orders."""
 
     @property
     def document_type(self) -> str:
@@ -27,285 +21,129 @@ class PurchaseOrderExtractor(BaseExtractor):
 
     def extract(self, pages: List[Dict[str, Any]]) -> ExtractionOutput:
         fields: Dict[str, Any] = {
-            "po_number": None,
+            "po_number":     None,
             "supplier_name": None,
-            "po_date": None,
-            "currency": "USD",
-            "subtotal": None,
-            "tax_amount": None,
-            "grand_total": None,
+            "po_date":       None,
+            "currency":      "USD",
+            "subtotal":      None,
+            "freight":       None,
+            "tax_amount":    None,
+            "grand_total":   None,
         }
-        line_items: List[Dict[str, Any]] = []
-        provenance: Dict[str, Dict[str, Any]] = {}
-        warnings: List[Dict[str, Any]] = []
-        needs_human_review = False
+        line_items = []
+        provenance: Dict[str, Any] = {}
+        warnings:   List[Dict[str, Any]] = []
+        needs_review = False
 
         if not pages:
-            warnings.append(
-                ExtractionWarning(
-                    field_name="document",
-                    warning_code="EMPTY_OCR_INPUT",
-                    message="Document contains no OCR pages.",
-                ).to_dict()
-            )
-            return ExtractionOutput(
-                document_type=self.document_type,
-                extractor_version=self.extractor_version,
-                fields=fields,
-                line_items=line_items,
-                provenance=provenance,
-                warnings=warnings,
-                needs_human_review=True,
-            )
+            warnings.append(ExtractionWarning(
+                "document", "EMPTY_OCR_INPUT", "No OCR pages.").to_dict())
+            return ExtractionOutput(self.document_type, self.extractor_version,
+                                    fields, line_items, provenance, warnings, True)
 
-        full_text_by_page = []
-        for p in pages:
-            p_num = p.get("page_number", 1)
-            raw = p.get("raw_text", "")
-            full_text_by_page.append((p_num, raw, p.get("text_blocks") or []))
+        full = [(p.get("page_number", 1), p.get("raw_text") or "",
+                 p.get("text_blocks") or []) for p in pages]
+        byline = [(pn, page_lines(raw)) for pn, raw, _ in full]
 
-        # 1. Extract PO Number
-        po_pat = re.compile(
-            r"\b(?:purchase\s+order\s*(?:no\.?\b|number\b|#)|p\.?o\.?\s*(?:no\.?\b|number\b|#)|po\s*#|po\s*:)\s*[:\-]?\s*([A-Za-z0-9_\-\/]+)",
-            re.IGNORECASE,
+        # ── 1. PO number ───────────────────────────────────────────────
+        result = extract_doc_number(
+            full, byline,
+            same_line_patterns=[
+                r"purchase\s+order\s*(?:no\.?|number|#)",
+                r"p\.?o\.?\s*(?:no\.?|number|#)",
+                r"po\s*[#:]",
+                r"order\s+no\.?",
+                r"order\s+number",
+            ],
+            label_patterns=[
+                r"document\s*no\.?",
+                r"po\s*no\.?",
+                r"purchase\s+order\s*no\.?",
+                r"order\s*number",
+                r"po\s*number",
+                r"number",
+            ],
+            fallback_standalone=(
+                r"\b((?:PO|P\.O\.|HV|IW|VO|IS|QF|QR|ORD)[-\/][A-Za-z0-9][-A-Za-z0-9\-\/]{3,})\b"
+            ),
         )
-        for p_num, raw, blocks in full_text_by_page:
-            m = po_pat.search(raw)
-            if m:
-                extracted_val = m.group(1).strip()
-                fields["po_number"] = extracted_val
-                provenance["po_number"] = FieldProvenance(
-                    field_name="po_number",
-                    extracted_value=extracted_val,
-                    raw_source_text=m.group(0),
-                    page_number=p_num,
-                    confidence=0.95,
-                    extraction_method="REGEX_ANCHOR",
-                ).to_dict()
-                break
+        if result:
+            fields["po_number"] = result[0]
+            provenance["po_number"] = FieldProvenance(
+                "po_number", result[0], result[2], result[1], 0.92, result[3]).to_dict()
+        else:
+            warnings.append(ExtractionWarning(
+                "po_number", "MISSING_IDENTIFIER",
+                "Purchase order number could not be found.").to_dict())
+            needs_review = True
 
-        if not fields["po_number"]:
-            warnings.append(
-                ExtractionWarning(
-                    field_name="po_number",
-                    warning_code="MISSING_IDENTIFIER",
-                    message="Purchase order number could not be found.",
-                ).to_dict()
-            )
-            needs_human_review = True
+        # ── 2. Supplier name ───────────────────────────────────────────
+        sup = extract_supplier(full, byline)
+        if sup:
+            fields["supplier_name"] = sup[0]
+            provenance["supplier_name"] = FieldProvenance(
+                "supplier_name", sup[0], sup[2], sup[1], 0.85, sup[3]).to_dict()
 
-        # 2. Extract Supplier Name
-        supp_pat = re.compile(
-            r"(?:vendor|supplier|to|seller)\s*[:\-]?\s*([A-Za-z0-9\s,\.\-&]+?)(?=\n|$|ship|bill|date|order)",
-            re.IGNORECASE,
-        )
-        for p_num, raw, _ in full_text_by_page:
-            m = supp_pat.search(raw)
-            if m:
-                s_name = m.group(1).strip()
-                if len(s_name) > 2:
-                    fields["supplier_name"] = s_name
-                    provenance["supplier_name"] = FieldProvenance(
-                        field_name="supplier_name",
-                        extracted_value=s_name,
-                        raw_source_text=m.group(0),
-                        page_number=p_num,
-                        confidence=0.85,
-                        extraction_method="KEYWORD_ANCHOR",
-                    ).to_dict()
-                    break
+        # ── 3. PO date ─────────────────────────────────────────────────
+        d = extract_date(full, byline, [
+            r"po\s+date", r"order\s+date", r"document\s+date",
+            r"date\s+of\s+order", r"issued\s+date", r"\bdate\b",
+        ])
+        if d:
+            fields["po_date"] = d[0]
+            provenance["po_date"] = FieldProvenance(
+                "po_date", d[0], d[2], d[1], 0.90, "REGEX").to_dict()
 
-        # 3. Extract PO Date
-        date_pat = re.compile(
-            r"(?:po\s+date|order\s+date|date)\s*[:\-]?\s*([A-Za-z0-9\s,\-\/]+)",
-            re.IGNORECASE,
-        )
-        for p_num, raw, _ in full_text_by_page:
-            m = date_pat.search(raw)
-            if m:
-                date_str = m.group(1).strip()
-                parsed_date, date_err = parse_date_value(date_str)
-                if parsed_date:
-                    fields["po_date"] = str(parsed_date)
-                    provenance["po_date"] = FieldProvenance(
-                        field_name="po_date",
-                        extracted_value=str(parsed_date),
-                        raw_source_text=m.group(0),
-                        page_number=p_num,
-                        confidence=0.90,
-                        extraction_method="REGEX_ANCHOR",
-                    ).to_dict()
-                    break
-                elif date_err:
-                    warnings.append(
-                        ExtractionWarning(
-                            field_name="po_date",
-                            warning_code="INVALID_DATE",
-                            message=date_err,
-                            raw_value=date_str,
-                        ).to_dict()
-                    )
-                    needs_human_review = True
+        # ── 4. Currency ────────────────────────────────────────────────
+        curr = extract_currency(full)
+        if curr:
+            fields["currency"] = curr[0]
+            provenance["currency"] = FieldProvenance(
+                "currency", curr[0], curr[2], curr[1], 0.90, "REGEX").to_dict()
+            if curr[3]:
+                warnings.append(ExtractionWarning(
+                    "currency", "UNSUPPORTED_CURRENCY", curr[3], curr[2]).to_dict())
+                needs_review = True
 
-        # 4. Extract Currency
-        curr_pat = re.compile(r"\b(USD|\$|EUR|GBP|PKR|INR)\b", re.IGNORECASE)
-        for p_num, raw, _ in full_text_by_page:
-            m = curr_pat.search(raw)
-            if m:
-                c_code, c_warn = normalize_currency_code(m.group(1))
-                fields["currency"] = c_code
-                provenance["currency"] = FieldProvenance(
-                    field_name="currency",
-                    extracted_value=c_code,
-                    raw_source_text=m.group(0),
-                    page_number=p_num,
-                    confidence=0.90,
-                    extraction_method="REGEX_ANCHOR",
-                ).to_dict()
-                if c_warn:
-                    warnings.append(
-                        ExtractionWarning(
-                            field_name="currency",
-                            warning_code="UNSUPPORTED_CURRENCY",
-                            message=c_warn,
-                            raw_value=m.group(1),
-                        ).to_dict()
-                    )
-                    needs_human_review = True
-                break
-
-        # 5. Extract Totals: Subtotal, Tax, Grand Total
-        def _extract_amount(pattern: str, field_name: str):
-            rx = re.compile(pattern, re.IGNORECASE)
-            for p_num, raw, _ in full_text_by_page:
-                m = rx.search(raw)
-                if m:
-                    raw_val = m.group(1)
-                    val, err = parse_decimal_value(raw_val)
-                    if val is not None:
-                        fields[field_name] = str(val)
-                        provenance[field_name] = FieldProvenance(
-                            field_name=field_name,
-                            extracted_value=str(val),
-                            raw_source_text=m.group(0),
-                            page_number=p_num,
-                            confidence=0.90,
-                            extraction_method="REGEX_ANCHOR",
-                        ).to_dict()
-                        if val < 0:
-                            warnings.append(
-                                ExtractionWarning(
-                                    field_name=field_name,
-                                    warning_code="NEGATIVE_VALUE",
-                                    message=f"{field_name} cannot be negative ({val})",
-                                    raw_value=raw_val,
-                                ).to_dict()
-                            )
-                            needs_human_review = True
-                        return val
-                    elif err:
-                        warnings.append(
-                            ExtractionWarning(
-                                field_name=field_name,
-                                warning_code="PARSE_ERROR",
-                                message=err,
-                                raw_value=raw_val,
-                            ).to_dict()
-                        )
-                        needs_human_review = True
-            return None
-
-        subtotal_val = _extract_amount(r"\b(?:subtotal|sub-total|sub\s+total|net\s+amount)\s*[:\-]?\s*([$]?\s*[\d,]+\.?\d*)", "subtotal")
-        tax_val = _extract_amount(r"\b(?:sales\s+tax|total\s+tax|tax|vat|gst)\s*[:\-]?\s*([$]?\s*[\d,]+\.?\d*)", "tax_amount")
-        total_val = _extract_amount(r"(?<!sub)(?<!sub-)(?<!sub\s)\b(?:grand\s+total|total\s+amount|order\s+total|total)\s*[:\-]?\s*([$]?\s*[\d,]+\.?\d*)", "grand_total")
-
-        # 6. Extract Line Items
-        # Pattern matching item rows: e.g. "ITEM-101 | Widgets 100 pcs 15.00 1500.00"
-        line_item_pat = re.compile(
-            r"(?:^|\n)\s*(?:(?P<code>[A-Za-z0-9_\-\.]+)\s+)?(?P<desc>[A-Za-z0-9\s,\.\-&]+?)\s+(?P<qty>\d+(?:\.\d+)?)\s*(?P<uom>pcs|units|kg|box|boxes|ea|m|ltr|packs)?\s+[@$]?\s*(?P<price>\d+(?:\.\d+)?)\s+[$]?(?P<total>\d+(?:\.\d+)?)?",
-            re.IGNORECASE,
+        # ── 5. Totals ──────────────────────────────────────────────────
+        sub = extract_amount(full, byline, [r"\bsubtotal\b", r"\bsub-total\b", r"\bnet\s+amount\b"])
+        freight = extract_amount(full, byline, [
+            r"\bfreight\b", r"\bshipping\b", r"\bdelivery\s+charge\b",
+        ])
+        tax = extract_amount(full, byline,
+                             [r"\bvat\b", r"\bsales\s+tax\b", r"\btotal\s+tax\b",
+                              r"\bgst\b", r"\btax\b(?!\s+invoice)"],
+                             skip_if_vat_number=True)
+        tot = (
+            extract_amount(full, byline, [r"\border\s+total\b"])
+            or extract_amount(full, byline, [r"\bgrand\s+total\b"])
+            or extract_amount(full, byline, [r"\btotal\s+amount\b", r"\btotal\s+due\b"])
+            or extract_amount(full, byline, [
+                r"(?<![A-Za-z])total(?![A-Za-z])"
+                r"(?!\s*(?:tax|vat|gst|discount|disc\.?|items?|qty|quantity))"
+            ])
         )
 
-        for p_num, raw, _ in full_text_by_page:
-            # Look for lines between table header and totals
-            for m in line_item_pat.finditer(raw):
-                desc_text = m.group("desc").strip()
-                # Skip header-like lines
-                if any(w in desc_text.lower() for w in ["description", "subtotal", "total", "item", "qty", "price", "amount"]):
-                    continue
-                if len(desc_text) < 2:
-                    continue
+        if sub:
+            fields["subtotal"] = str(sub[0])
+            provenance["subtotal"] = FieldProvenance(
+                "subtotal", str(sub[0]), sub[2], sub[1], 0.90, "REGEX").to_dict()
+        if freight:
+            fields["freight"] = str(freight[0])
+            provenance["freight"] = FieldProvenance(
+                "freight", str(freight[0]), freight[2], freight[1], 0.88, "REGEX").to_dict()
+        if tax:
+            fields["tax_amount"] = str(tax[0])
+            provenance["tax_amount"] = FieldProvenance(
+                "tax_amount", str(tax[0]), tax[2], tax[1], 0.88, "REGEX").to_dict()
+        if tot:
+            fields["grand_total"] = str(tot[0])
+            provenance["grand_total"] = FieldProvenance(
+                "grand_total", str(tot[0]), tot[2], tot[1], 0.90, "REGEX").to_dict()
 
-                qty_dec, _ = parse_decimal_value(m.group("qty"))
-                price_dec, _ = parse_decimal_value(m.group("price"))
-                total_dec, _ = parse_decimal_value(m.group("total")) if m.group("total") else (None, None)
+        # ── 6. Line items ────────────────────────────────────────────────────
+        line_items = extract_line_items_table(full, ["quantity", "unit_price", "line_total"])
 
-                if qty_dec is not None and price_dec is not None:
-                    # Check negative
-                    if qty_dec <= 0:
-                        warnings.append(
-                            ExtractionWarning(
-                                field_name="line_items.quantity",
-                                warning_code="NON_POSITIVE_QUANTITY",
-                                message=f"Line item '{desc_text}' has non-positive quantity: {qty_dec}",
-                            ).to_dict()
-                        )
-                        needs_human_review = True
-
-                    calculated_total = (qty_dec * price_dec).quantize(Decimal("0.01"))
-                    if total_dec is None:
-                        total_dec = calculated_total
-                    elif abs(total_dec - calculated_total) > Decimal("0.05"):
-                        warnings.append(
-                            ExtractionWarning(
-                                field_name="line_items.line_total",
-                                warning_code="INCONSISTENT_LINE_TOTAL",
-                                message=f"Line total {total_dec} does not match qty {qty_dec} * price {price_dec} = {calculated_total}",
-                                raw_value=str(total_dec),
-                            ).to_dict()
-                        )
-                        needs_human_review = True
-
-                    line_items.append({
-                        "item_description": desc_text,
-                        "item_code": m.group("code") or None,
-                        "quantity": str(qty_dec),
-                        "unit_of_measure": (m.group("uom") or "pcs").lower(),
-                        "unit_price": str(price_dec),
-                        "line_total": str(total_dec) if total_dec is not None else str(calculated_total),
-                        "page_number": p_num,
-                    })
-
-        if not line_items:
-            warnings.append(
-                ExtractionWarning(
-                    field_name="line_items",
-                    warning_code="NO_LINE_ITEMS_EXTRACTED",
-                    message="No line items could be extracted from document text.",
-                ).to_dict()
-            )
-            needs_human_review = True
-
-        # 7. Total Validation Checks
-        if subtotal_val is not None and total_val is not None:
-            expected_total = subtotal_val + (tax_val or Decimal("0.00"))
-            if abs(total_val - expected_total) > Decimal("0.05"):
-                warnings.append(
-                    ExtractionWarning(
-                        field_name="grand_total",
-                        warning_code="INCONSISTENT_TOTALS",
-                        message=f"Grand total {total_val} does not match subtotal {subtotal_val} + tax {tax_val or 0} = {expected_total}",
-                        raw_value=str(total_val),
-                    ).to_dict()
-                )
-                needs_human_review = True
-
-        return ExtractionOutput(
-            document_type=self.document_type,
-            extractor_version=self.extractor_version,
-            fields=fields,
-            line_items=line_items,
-            provenance=provenance,
-            warnings=warnings,
-            needs_human_review=needs_human_review,
-        )
+        warnings = validate_output(self.document_type, fields, line_items)
+        return ExtractionOutput(self.document_type, self.extractor_version,
+                                fields, line_items, provenance, warnings, bool(warnings))

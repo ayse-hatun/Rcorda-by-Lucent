@@ -1,8 +1,0 @@
-{% extends "workspace/base.html" %}
-{% block content %}
-<section class="ws-card" aria-labelledby="planned-h">
-  <p class="ws-status"><i class="bi bi-hourglass-split" aria-hidden="true"></i>Not built yet</p>
-  <h2 id="planned-h">Planned for this page</h2>
-  <ul class="ws-list">{% for item in page.planned %}<li>{{ item }}</li>{% endfor %}</ul>
-</section>
-{% endblock %}

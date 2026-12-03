@@ -85,16 +85,46 @@ class BaseOcrEngine(ABC):
         """Extract text blocks and bounding boxes from a single PIL Image."""
         raise NotImplementedError
 
+    def _extract_digital_pdf_text(self, pdf_bytes: bytes) -> Optional[List[Tuple[int, str]]]:
+        """
+        Try to extract embedded text from a digital PDF using pypdf (pure Python).
+        Returns list of (page_number, text) if the PDF has extractable text,
+        or None if it appears to be a scanned/image-only PDF.
+        """
+        try:
+            import pypdf
+        except ImportError:
+            return None
+
+        try:
+            reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+        except Exception:
+            return None
+
+        pages = []
+        total_text = 0
+        for i, page in enumerate(reader.pages):
+            try:
+                text = page.extract_text() or ""
+            except Exception:
+                text = ""
+            total_text += len(text.strip())
+            pages.append((i + 1, text))
+
+        # Only treat as digital if we got meaningful text (>50 chars total)
+        if total_text > 50:
+            return pages
+        return None
+
     def render_pdf_to_images(self, pdf_bytes: bytes) -> List[Tuple[int, Image.Image]]:
         """
-        Convert each page of a PDF into a PIL Image.
-        Preserves 1-based page numbering and reading order.
-        Never silently skips any page.
+        Convert each page of a PDF into a PIL Image using pypdfium2.
+        Falls back gracefully if pypdfium2 is unavailable or hangs.
         """
         try:
             import pypdfium2 as pdfium
         except ImportError as exc:
-            raise OcrError("pypdfium2 is required for PDF rendering") from exc
+            raise OcrError("pypdfium2 is required for scanned PDF rendering") from exc
 
         try:
             pdf = pdfium.PdfDocument(pdf_bytes)
@@ -110,7 +140,6 @@ class BaseOcrEngine(ABC):
             page_number = idx + 1
             try:
                 page = pdf[idx]
-                # Render at 150-200 DPI equivalent scale (scale=2.0)
                 image = page.render(scale=2.0).to_pil()
                 pages.append((page_number, image))
             except Exception as exc:
@@ -123,7 +152,11 @@ class BaseOcrEngine(ABC):
     def process_document(self, file_bytes: bytes, file_name: str) -> OcrResult:
         """
         Process any supported document (PDF, PNG, JPG, JPEG).
-        Returns aggregated OcrResult with pages and full text.
+
+        For PDFs: first attempts pure-Python digital text extraction via pypdf.
+        If the PDF contains embedded text (digital PDF), returns that directly -
+        no image rendering or OCR inference needed. Falls back to image-based
+        OCR only for scanned PDFs.
         """
         ext = ("." + file_name.split(".")[-1]).lower() if "." in file_name else ""
         if ext not in {".pdf", ".png", ".jpg", ".jpeg"}:
@@ -132,6 +165,35 @@ class BaseOcrEngine(ABC):
         pages_results: List[OcrPage] = []
 
         if ext == ".pdf":
+            # --- Fast path: digital PDF with embedded text ---
+            digital_pages = self._extract_digital_pdf_text(file_bytes)
+            if digital_pages:
+                for page_num, text in digital_pages:
+                    lines = [l.strip() for l in text.splitlines() if l.strip()]
+                    blocks = [
+                        OcrBlock(text=line, confidence=1.0, bbox=None)
+                        for line in lines
+                    ]
+                    pages_results.append(
+                        OcrPage(
+                            page_number=page_num,
+                            raw_text="\n".join(lines),
+                            blocks=blocks,
+                            confidence=1.0,
+                        )
+                    )
+
+                full_text = "\n\n".join(p.raw_text for p in pages_results if p.raw_text.strip())
+                return OcrResult(
+                    engine=self.engine_name,
+                    version=self.engine_version,
+                    total_pages=len(pages_results),
+                    pages=pages_results,
+                    full_text=full_text,
+                    confidence=1.0,
+                )
+
+            # --- Slow path: scanned PDF - render to images then OCR ---
             page_images = self.render_pdf_to_images(file_bytes)
             for page_num, img in page_images:
                 try:
@@ -151,7 +213,6 @@ class BaseOcrEngine(ABC):
                         )
                     )
                 finally:
-                    # Release image memory immediately
                     try:
                         img.close()
                     except Exception:

@@ -7,7 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from apps.api.auth.deps import require_roles
+from apps.api.auth.roles import AuthRole
+from apps.api.auth.deps import get_current_user
 from apps.api.database import get_db
+from apps.api.models import User
 from packages.domain.models import (
     DeliverySchedule,
     DeliveryValidationRun,
@@ -56,11 +60,15 @@ class CreateScheduleRequest(BaseModel):
 class ProposeAmendmentRequest(BaseModel):
     proposed_quantity: Decimal = Field(gt=0)
     proposed_expected_date: date
-    requested_by: str = Field(min_length=1)
+    # Accepted for backwards compatibility but ignored: the authenticated
+    # user's id is always recorded as the requesting identity.
+    requested_by: Optional[str] = Field(default=None)
 
 
 class ApproveAmendmentRequest(BaseModel):
-    approved_by: str = Field(min_length=1)
+    # Accepted for backwards compatibility but ignored: the authenticated
+    # user's id is always recorded as the approving identity.
+    approved_by: Optional[str] = Field(default=None)
 
 
 class CreateAllocationRequest(BaseModel):
@@ -107,6 +115,7 @@ def _raise_http_error(error: Exception) -> None:
     "/source-documents",
     response_model=EvidenceDocument,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
 )
 def register_source_document(
     document: EvidenceDocument,
@@ -125,6 +134,7 @@ def register_source_document(
     "/po-items",
     response_model=PurchaseOrderItem,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
 )
 def create_po_item(
     request: CreatePOItemRequest,
@@ -157,6 +167,7 @@ def get_po_item_schedules(
     "/po-items/{po_item_id}/schedules",
     response_model=DeliverySchedule,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
 )
 def create_delivery_schedule(
     po_item_id: str,
@@ -176,14 +187,21 @@ def create_delivery_schedule(
     "/schedules/{schedule_id}/amendments",
     response_model=ScheduleAmendment,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
 )
 def propose_schedule_amendment(
     schedule_id: str,
     request: ProposeAmendmentRequest,
+    user: User = Depends(get_current_user),
     store: PgDeliveryScheduleStore = Depends(get_schedule_store),
 ):
     try:
-        result = store.propose_amendment(schedule_id=schedule_id, **request.model_dump())
+        result = store.propose_amendment(
+            schedule_id=schedule_id,
+            proposed_quantity=request.proposed_quantity,
+            proposed_expected_date=request.proposed_expected_date,
+            requested_by=str(user.id),
+        )
         store._session.commit()
         return result
     except (ScheduleNotFoundError, ValueError) as error:
@@ -194,14 +212,16 @@ def propose_schedule_amendment(
 @router.post(
     "/amendments/{amendment_id}/approve",
     response_model=ScheduleAmendment,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
 )
 def approve_schedule_amendment(
     amendment_id: str,
     request: ApproveAmendmentRequest,
+    user: User = Depends(get_current_user),
     store: PgDeliveryScheduleStore = Depends(get_schedule_store),
 ):
     try:
-        result = store.approve_amendment(amendment_id, request.approved_by)
+        result = store.approve_amendment(amendment_id, str(user.id))
         store._session.commit()
         return result
     except (ScheduleNotFoundError, ValueError) as error:
@@ -213,6 +233,7 @@ def approve_schedule_amendment(
     "/allocations",
     response_model=QuantityAllocation,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
 )
 def create_quantity_allocation(
     request: CreateAllocationRequest,
@@ -234,6 +255,7 @@ def create_quantity_allocation(
 @router.post(
     "/po-items/{po_item_id}/reconcile",
     response_model=DeliveryValidationRun,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
 )
 def reconcile_delivery_schedules(
     po_item_id: str,

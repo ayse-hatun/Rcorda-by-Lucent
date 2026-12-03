@@ -93,13 +93,15 @@ def parse_date_value(raw: Optional[str]) -> Tuple[Optional[date], Optional[str]]
 
 
 def normalize_currency_code(raw: Optional[str]) -> Tuple[str, Optional[str]]:
-    """Normalize currency code for Recorda's USD-only MVP scope."""
+    """Normalize currency code. Primary is PKR, with full support for PKR and USD."""
     if not raw:
-        return "USD", None
+        return "PKR", None
 
     s = raw.strip().upper()
+    if s in ("PKR", "RS", "RS.", "RUPEE", "RUPEES", "RP", "PKRS"):
+        return "PKR", None
     if s in ("$", "US$", "USD", "DOLLARS", "DOLLAR"):
         return "USD", None
 
-    # Flag non-USD currencies as unsupported in MVP
-    return s, f"Unsupported currency '{s}' detected. Recorda MVP supports USD only."
+    # Flag unsupported currencies
+    return s, f"Unsupported currency '{s}' detected. Recorda supports PKR and USD."

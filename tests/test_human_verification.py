@@ -18,6 +18,13 @@ from decimal import Decimal
 import io
 import uuid
 
+from tests.conftest import FAKE_USERS
+
+# Verification endpoints record the authenticated user's identity, not any
+# client-supplied actor string. Under the conftest override the caller is the
+# ADMIN fake user.
+_AUTH_ADMIN_ID = str(FAKE_USERS["ADMIN"].id)
+
 import pytest
 from fastapi import Depends
 from fastapi.testclient import TestClient
@@ -186,7 +193,7 @@ def test_claim_and_release_review_workflow(client):
     assert claim_resp.status_code == 200
     claimed = claim_resp.json()
     assert claimed["status"] == "IN_REVIEW"
-    assert claimed["assigned_reviewer_id"] == "reviewer_alice"
+    assert claimed["assigned_reviewer_id"] == _AUTH_ADMIN_ID
     assert claimed["version"] == 2
 
     # Release claim
@@ -233,7 +240,7 @@ def test_field_corrections_and_immutable_audit_history(client):
     assert audit["field_name"] == "grand_total"
     assert audit["original_value"] == "500.00"
     assert audit["corrected_value"] == "550.00"
-    assert audit["corrected_by"] == "auditor_1"
+    assert audit["corrected_by"] == _AUTH_ADMIN_ID
     assert "discrepancy" in audit["reason"]
 
     # Verify original DocumentExtraction was NOT mutated
@@ -385,7 +392,7 @@ def test_approval_workflow_and_document_synchronization(client):
     assert appr_resp.status_code == 200
     appr_data = appr_resp.json()
     assert appr_data["status"] == "APPROVED"
-    assert appr_data["reviewed_by"] == "auditor_bob"
+    assert appr_data["reviewed_by"] == _AUTH_ADMIN_ID
     assert appr_data["version"] == 3
 
     # Check Document entity and ExtractedDocumentData updated
@@ -490,7 +497,7 @@ def test_usd_only_and_monetary_constraints(client):
         },
     )
     assert resp_eur.status_code == 422
-    assert "USD only" in resp_eur.json()["detail"]
+    assert "PKR and USD" in resp_eur.json()["detail"]
 
     # Reject negative monetary values
     resp_neg = client.post(
@@ -553,7 +560,7 @@ def test_persistence_across_separate_db_sessions(client):
         ).scalars().all()
 
         assert len(corrections) == 1
-        assert corrections[0].corrected_by == "auditor_pers"
+        assert corrections[0].corrected_by == _AUTH_ADMIN_ID
         assert corrections[0].corrected_value == "Acme Widgets Corp."
         assert corrections[0].field_name == "supplier_name"
 

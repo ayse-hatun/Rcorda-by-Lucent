@@ -7,7 +7,34 @@ from sqlalchemy.orm import Session
 from apps.api.models import Document, OcrPageResult, OcrRun
 from apps.api.storage import FileNotFoundInStorageError, StorageBackend
 from packages.ocr.base import BaseOcrEngine, CorruptedDocumentError, OcrError, UnsupportedDocumentFormatError
-from packages.ocr.paddle_engine import PaddleOcrEngine
+from packages.ocr.rapidocr_engine import RapidOcrEngine
+
+
+def _default_engine() -> BaseOcrEngine:
+    """
+    Pick the best available OCR engine at runtime.
+    Prefers RapidOCR (lightweight ONNX, listed in requirements.txt);
+    falls back to PaddleOCR when RapidOCR is unavailable.
+    """
+    try:
+        import rapidocr  # noqa: F401
+
+        return RapidOcrEngine.get_instance()
+    except ImportError:
+        pass
+
+    try:
+        import paddleocr  # noqa: F401
+
+        from packages.ocr.paddle_engine import PaddleOcrEngine
+
+        return PaddleOcrEngine.get_instance()
+    except ImportError:
+        pass
+
+    # Neither package is importable - return RapidOCR so the failure surfaces
+    # with a clear engine-initialization error at inference time.
+    return RapidOcrEngine.get_instance()
 
 
 class DocumentNotFoundError(Exception):
@@ -30,7 +57,7 @@ class DocumentOcrService:
     ):
         self.db = db
         self.storage = storage
-        self.engine = engine or PaddleOcrEngine.get_instance()
+        self.engine = engine or _default_engine()
 
     def run_ocr(self, document_id: uuid.UUID) -> OcrRun:
         """

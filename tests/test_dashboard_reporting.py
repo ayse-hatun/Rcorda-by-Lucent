@@ -415,11 +415,15 @@ def _seed_report_case() -> dict:
 
 
 def test_dashboard_metrics_are_derived_from_persisted_records(client):
+    from apps.api.cache import invalidate_prefix
+
+    invalidate_prefix("dashboard:")
     before = client.get("/v1/dashboard/metrics")
     assert before.status_code == 200
     baseline = before.json()
 
     _seed_metrics_case()
+    invalidate_prefix("dashboard:")
 
     after = client.get("/v1/dashboard/metrics")
     assert after.status_code == 200

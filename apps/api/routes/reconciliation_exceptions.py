@@ -6,7 +6,10 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from apps.api.auth.deps import get_current_user
+from apps.api.auth.roles import ensure_exception_access
 from apps.api.database import get_db
+from apps.api.models import ReconciliationException, User
 from apps.api.schemas import (
     CreateReconciliationExceptionRequest,
     CreateReconciliationExceptionsFromRunRequest,
@@ -35,6 +38,23 @@ def get_exception_service(
     return ReconciliationExceptionService(db)
 
 
+def _ensure_exception_role(
+    user: User,
+    exception_id: uuid.UUID,
+    service: ReconciliationExceptionService,
+) -> None:
+    """Only the role owning this exception type (or ADMIN) may manage it."""
+    exc = service.db.query(ReconciliationException).filter(
+        ReconciliationException.id == exception_id
+    ).first()
+    if exc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Exception '{exception_id}' not found",
+        )
+    ensure_exception_access(user, exc.exception_type)
+
+
 @router.post(
     "/from-run/{reconciliation_run_id}",
     response_model=List[ReconciliationExceptionResponse],
@@ -44,9 +64,11 @@ def get_exception_service(
 def create_exceptions_from_run(
     reconciliation_run_id: uuid.UUID,
     payload: Optional[CreateReconciliationExceptionsFromRunRequest] = None,
+    user: User = Depends(get_current_user),
     service: ReconciliationExceptionService = Depends(get_exception_service),
 ):
-    actor = payload.actor if payload else "SYSTEM"
+    # The authenticated identity is authoritative for audit attribution.
+    actor = str(user.id)
     try:
         return service.create_from_reconciliation_run(
             reconciliation_run_id=reconciliation_run_id,
@@ -64,12 +86,13 @@ def create_exceptions_from_run(
 )
 def create_exception_from_discrepancy(
     payload: CreateReconciliationExceptionRequest,
+    user: User = Depends(get_current_user),
     service: ReconciliationExceptionService = Depends(get_exception_service),
 ):
     try:
         return service.create_from_discrepancy(
             discrepancy_id=payload.discrepancy_id,
-            actor=payload.actor,
+            actor=str(user.id),
         )
     except (DiscrepancyNotFoundError, ReconciliationRunNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
@@ -90,7 +113,21 @@ def list_exceptions(
     discrepancy_id: Optional[uuid.UUID] = Query(None),
     service: ReconciliationExceptionService = Depends(get_exception_service),
 ):
-    return service.list_exceptions(
+    from apps.api.cache import get_cache, set_cache
+    from apps.api.config import load_settings as _ls
+
+    # Only cache unfiltered list requests (the full set the dashboard displays)
+    is_unfiltered = not any([status_filter, severity, exception_type,
+                              supplier_name, po_reference,
+                              reconciliation_run_id, discrepancy_id])
+    cache_key = "exceptions:list:unfiltered"
+    if is_unfiltered:
+        hit = get_cache(cache_key)
+        if hit is not None:
+            # Return raw dicts - FastAPI's response_model will validate & serialise them
+            return hit
+
+    result = service.list_exceptions(
         status=status_filter,
         severity=severity,
         exception_type=exception_type,
@@ -99,6 +136,14 @@ def list_exceptions(
         reconciliation_run_id=reconciliation_run_id,
         discrepancy_id=discrepancy_id,
     )
+    if is_unfiltered:
+        # Serialise via the Pydantic response schema before storing
+        serialisable = [
+            ReconciliationExceptionResponse.model_validate(r).model_dump(mode="json")
+            for r in result
+        ]
+        set_cache(cache_key, serialisable, _ls().cache_ttl_seconds)
+    return result
 
 
 @router.get(
@@ -124,16 +169,23 @@ def get_exception(
 def update_exception_status(
     exception_id: uuid.UUID,
     payload: UpdateReconciliationExceptionStatusRequest,
+    user: User = Depends(get_current_user),
     service: ReconciliationExceptionService = Depends(get_exception_service),
 ):
+    _ensure_exception_role(user, exception_id, service)
     try:
-        return service.update_status(
+        result = service.update_status(
             exception_id=exception_id,
             new_status=payload.status,
-            actor=payload.actor,
+            actor=str(user.id),
             note=payload.note,
             supporting_information=payload.supporting_information,
         )
+        # Evict cached counts so dashboard refreshes on next request
+        from apps.api.cache import invalidate_prefix
+        invalidate_prefix("dashboard:")
+        invalidate_prefix("exceptions:")
+        return result
     except ReconciliationExceptionNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except InvalidExceptionStatusError as exc:
@@ -154,15 +206,21 @@ def update_exception_status(
 def resolve_exception(
     exception_id: uuid.UUID,
     payload: ResolveReconciliationExceptionRequest,
+    user: User = Depends(get_current_user),
     service: ReconciliationExceptionService = Depends(get_exception_service),
 ):
+    _ensure_exception_role(user, exception_id, service)
     try:
-        return service.resolve(
+        result = service.resolve(
             exception_id=exception_id,
             resolution_notes=payload.resolution_notes,
-            actor=payload.actor,
+            actor=str(user.id),
             supporting_information=payload.supporting_information,
         )
+        from apps.api.cache import invalidate_prefix
+        invalidate_prefix("dashboard:")
+        invalidate_prefix("exceptions:")
+        return result
     except ReconciliationExceptionNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except InvalidResolutionError as exc:

@@ -97,7 +97,7 @@ def _upload_doc(client, filename: str, content: bytes, doc_type: str = "PURCHASE
     mime = "application/pdf" if ext == "pdf" else f"image/{ext}"
     resp = client.post(
         "/v1/documents/upload",
-        data={"document_type": doc_type},
+        data={"document_type": doc_type, "skip_content_validation": "true"},
         files={"file": (filename, content, mime)},
     )
     assert resp.status_code == 201

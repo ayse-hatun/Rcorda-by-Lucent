@@ -12,8 +12,8 @@ in Python:
   - DISPATCH allocations require DELIVERY_CHALLAN evidence.
   - RECEIPT allocations require GRN evidence.
   - DISPATCH allocations cannot reference another dispatch as matched dispatch.
-  - Idempotent allocation: identical (type, source, po_item, schedule, qty) →
-    return existing; conflicting → raise ValueError.
+  - Idempotent allocation: identical (type, source, po_item, schedule, qty) ->
+    return existing; conflicting -> raise ValueError.
   - Source line quantity limits span all allocations for that line.
   - Schedule quantity caps for DISPATCH and RECEIPT.
   - Matched dispatch validation for RECEIPT allocations.

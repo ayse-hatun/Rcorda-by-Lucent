@@ -766,9 +766,9 @@ class DocumentMatchingService:
             down_ref = down_fields.get("po_reference") or down_doc.po_reference
             if down_ref and str(down_ref).strip() == str(po_number).strip():
                 # Trigger matching on that downstream doc pointing to this PO
-                res, aud, _ = self.match_document(down_doc.id, actor=actor)
-                relationships.extend(res["relationships"])
-                audits.extend(aud)
+                result = self.match_document(down_doc.id, actor=actor)
+                relationships.extend(result["relationships"])
+                audits.extend(result["audits"])
 
         return relationships, audits, "MATCHED"
 

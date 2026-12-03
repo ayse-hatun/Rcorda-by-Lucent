@@ -32,6 +32,7 @@ class PurchaseOrderExtractionSchema(BaseModel):
     po_date: Optional[date] = None
     currency: str = Field(default="USD")
     subtotal: Optional[Decimal] = None
+    freight: Optional[Decimal] = None
     tax_amount: Optional[Decimal] = None
     grand_total: Optional[Decimal] = None
     line_items: List[POLineItemSchema] = Field(default_factory=list)
@@ -106,6 +107,7 @@ class SupplierInvoiceExtractionSchema(BaseModel):
     due_date: Optional[date] = None
     currency: str = Field(default="USD")
     subtotal: Optional[Decimal] = None
+    freight: Optional[Decimal] = None
     tax_amount: Optional[Decimal] = None
     grand_total: Optional[Decimal] = None
     line_items: List[InvoiceLineItemSchema] = Field(default_factory=list)

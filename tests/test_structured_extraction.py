@@ -182,6 +182,55 @@ def test_purchase_order_extractor_success():
     assert schema_obj.po_number == "PO-2026-0042"
 
 
+def test_purchase_order_ocr_layout_uses_vendor_not_deliver_to():
+    po_text = """
+    Purchase
+    Order
+    NUMBER
+    VO-PO-27
+    DATE
+    2022-12-14
+    VENDOR
+    Continental Pro Cycles
+    2 Lion Circle
+    90802 Long Beach, CA
+    United States
+    DELIVER TO
+    Vantage Outdoor Corp.
+    304 5th Avenue
+    Suite 542
+    97205 Portland, OR
+    USA
+    Item Description Qty Unit price Disc. Amount
+    FW-1000 Flat Washer 1 3 $41.17 $123.51
+    FW-1200 Flat Washer 6 3 $39.07 $117.21
+    FW-1400 Flat Washer 2 3 $43.34 $130.02
+    FW-3800 Flat Washer 4 3 $36.97 $110.91
+    FW-5160 Flat Washer 3 3 $41.24 $123.72
+    Subtotal $605.37
+    Freight $18.07
+    Tax 8% $48.43
+    Total $671.87
+    """
+    output = PurchaseOrderExtractor().extract(
+        [{"page_number": 1, "raw_text": po_text}]
+    )
+
+    assert output.fields["po_number"] == "VO-PO-27"
+    assert output.fields["supplier_name"] == "Continental Pro Cycles"
+    assert output.fields["freight"] == "18.07"
+    assert output.fields["tax_amount"] == "48.43"
+    assert output.fields["grand_total"] == "671.87"
+    assert len(output.line_items) == 5
+    assert output.line_items[0]["item_code"] == "FW-1000"
+    assert output.line_items[0]["quantity"] == "3"
+    assert output.line_items[0]["unit_price"] == "41.17"
+    assert output.line_items[0]["line_total"] == "123.51"
+    assert output.line_items[-1]["item_code"] == "FW-5160"
+    assert output.warnings == []
+    assert not output.needs_human_review
+
+
 def test_delivery_challan_extractor_success():
     dc_text = """
     DELIVERY CHALLAN
@@ -294,6 +343,61 @@ def test_supplier_invoice_extractor_success():
         line_items=output.line_items,
     )
     assert schema_obj.invoice_number == "INV-8876"
+
+
+def test_supplier_invoice_ocr_layout_with_freight_and_bill_to():
+    inv_text = """
+    Boreal Components Co.
+    36 Industrial Pkwy, 80202 Denver, CO, USA
+    INVOICE
+    Number 2025/65554
+    Date 2025-02-07
+    PO number PO-64524
+    BILL TO
+    Julio Blanco
+    2303 Rosebuck Way
+    90706 Bellflower, CA
+    United States
+    Item Description Qty Unit price Disc. Amount
+    BK-R79Y-42 Road-350-W Yellow, 42
+    1 $1,700.99 $1,700.99
+    HL-U509-R Sport-100 Helmet, Red
+    1 $34.99 $34.99
+    Subtotal $1,735.98
+    Freight $43.40
+    Tax 8% $138.88
+    Total $1,918.26
+    """
+    output = SupplierInvoiceExtractor().extract(
+        [{"page_number": 1, "raw_text": inv_text}]
+    )
+
+    assert output.fields["invoice_number"] == "2025/65554"
+    assert output.fields["po_reference"] == "PO-64524"
+    assert output.fields["supplier_name"] == "Boreal Components Co"
+    assert output.fields["subtotal"] == "1735.98"
+    assert output.fields["freight"] == "43.40"
+    assert output.fields["tax_amount"] == "138.88"
+    assert output.fields["grand_total"] == "1918.26"
+    assert len(output.line_items) == 2
+    assert output.line_items[1]["item_code"] == "HL-U509-R"
+    assert output.warnings == []
+
+
+def test_supplier_invoice_extracts_amount_due_as_grand_total():
+    inv_text = """
+    TAX INVOICE
+    Invoice No: INV-AMT-01
+    Supplier: Acme Industrial Supplies
+    Amount Due: $120.00
+    """
+    output = SupplierInvoiceExtractor().extract(
+        [{"page_number": 1, "raw_text": inv_text}]
+    )
+
+    assert output.fields["invoice_number"] == "INV-AMT-01"
+    assert output.fields["supplier_name"] == "Acme Industrial Supplies"
+    assert output.fields["grand_total"] == "120.00"
 
 
 def test_missing_optional_fields_are_null_not_guessed():

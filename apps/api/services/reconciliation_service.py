@@ -147,7 +147,7 @@ class ReconciliationService:
             finding = ReconciliationDiscrepancy(
                 discrepancy_type="MISSING_PO",
                 severity="CRITICAL",
-                currency="USD",
+                currency="PKR",
                 amount_at_risk=Decimal("0.0000"),
                 explanation="No approved Purchase Order found in confirmed transaction chain.",
                 source_evidence={"connected_documents": [str(d) for d in all_doc_ids]},
@@ -182,25 +182,45 @@ class ReconciliationService:
         po_fields = primary_po_ver.verified_fields or {}
         po_line_items = primary_po_ver.verified_line_items or []
 
-        # 5. Currency Check (USD only)
-        non_usd_detected = False
+        # 5. Currency Consistency Check (PKR and USD supported)
+        case_currency = str(po_fields.get("currency") or "PKR").strip().upper()
         all_ver_tuples = po_docs + dc_docs + grn_docs + inv_docs
         for doc, ver in all_ver_tuples:
             fields = ver.verified_fields or {}
-            curr = str(fields.get("currency") or "USD").strip().upper()
-            if curr != "USD":
-                non_usd_detected = True
+            raw_curr = fields.get("currency")
+            if not raw_curr:
+                continue
+            curr = str(raw_curr).strip().upper()
+            if curr not in ("PKR", "USD"):
                 discrepancies.append(
                     ReconciliationDiscrepancy(
-                        discrepancy_type="NON_USD_CURRENCY",
+                        discrepancy_type="UNSUPPORTED_CURRENCY",
                         severity="CRITICAL",
                         currency=curr,
                         amount_at_risk=Decimal("0.0000"),
                         explanation=(
-                            f"Document '{doc.document_number or doc.id}' has non-USD currency '{curr}'. "
-                            "Recorda operates exclusively in USD."
+                            f"Document '{doc.document_number or doc.id}' is in {curr}; "
+                            "Recorda supports PKR and USD."
                         ),
                         source_evidence={"document_id": str(doc.id), "currency": curr},
+                    )
+                )
+            elif case_currency in ("PKR", "USD") and curr != case_currency:
+                discrepancies.append(
+                    ReconciliationDiscrepancy(
+                        discrepancy_type="CURRENCY_MISMATCH",
+                        severity="CRITICAL",
+                        currency=curr,
+                        amount_at_risk=Decimal("0.0000"),
+                        explanation=(
+                            f"Document '{doc.document_number or doc.id}' is in {curr}, "
+                            f"which mismatches Purchase Order currency ({case_currency})."
+                        ),
+                        source_evidence={
+                            "document_id": str(doc.id),
+                            "currency": curr,
+                            "expected_currency": case_currency,
+                        },
                     )
                 )
 
@@ -214,7 +234,7 @@ class ReconciliationService:
                     ReconciliationDiscrepancy(
                         discrepancy_type="SUPPLIER_MISMATCH",
                         severity="CRITICAL",
-                        currency="USD",
+                        currency=case_currency,
                         amount_at_risk=self._to_decimal(fields.get("grand_total") or fields.get("total_amount") or 0),
                         explanation=(
                             f"Supplier mismatch: Purchase Order specifies '{po_fields.get('supplier_name')}', "
@@ -242,7 +262,7 @@ class ReconciliationService:
                 ReconciliationDiscrepancy(
                     discrepancy_type="MISSING_GRN",
                     severity="CRITICAL",
-                    currency="USD",
+                    currency=case_currency,
                     amount_at_risk=total_inv_amt,
                     explanation="Supplier Invoice received and verified, but no verified Goods Receipt Note (GRN) exists on record.",
                     source_evidence={"invoice_ids": [str(d.id) for d, _ in inv_docs]},
@@ -254,7 +274,7 @@ class ReconciliationService:
                 ReconciliationDiscrepancy(
                     discrepancy_type="MISSING_DC",
                     severity="WARNING",
-                    currency="USD",
+                    currency=case_currency,
                     amount_at_risk=Decimal("0.0000"),
                     explanation="Downstream receipt/billing documents exist without a confirmed Delivery Challan.",
                     source_evidence={"root_document_id": str(document_id)},
@@ -275,7 +295,7 @@ class ReconciliationService:
                         severity="CRITICAL",
                         item_code=None,
                         line_item_description="(Missing Item Description)",
-                        currency="USD",
+                        currency=case_currency,
                         amount_at_risk=self._to_decimal(item.get("line_total") or (self._to_decimal(item.get("quantity") or 0) * self._to_decimal(item.get("unit_price") or 0))),
                         explanation="Purchase Order contains a line item with neither item_code nor description; ambiguous item cannot be matched.",
                         source_evidence={"line_item": item},
@@ -297,7 +317,7 @@ class ReconciliationService:
                     severity="CRITICAL",
                     item_code=amb_key,
                     line_item_description=amb_key,
-                    currency="USD",
+                    currency=case_currency,
                     amount_at_risk=Decimal("0.0000"),
                     explanation=(
                         f"Ambiguous line items on Purchase Order: multiple line items ({po_key_counts[amb_key]}) "
@@ -320,7 +340,7 @@ class ReconciliationService:
                             severity="WARNING",
                             item_code=None,
                             line_item_description="(Missing Item Description)",
-                            currency="USD",
+                            currency=case_currency,
                             amount_at_risk=Decimal("0.0000"),
                             explanation="Delivery Challan contains an unidentifiable line item with no item code or description.",
                             source_evidence={"line_item": item},
@@ -340,7 +360,7 @@ class ReconciliationService:
                             severity="WARNING",
                             item_code=None,
                             line_item_description="(Missing Item Description)",
-                            currency="USD",
+                            currency=case_currency,
                             amount_at_risk=Decimal("0.0000"),
                             explanation="Goods Receipt Note contains an unidentifiable line item with no item code or description.",
                             source_evidence={"line_item": item},
@@ -362,7 +382,7 @@ class ReconciliationService:
                             severity="CRITICAL",
                             item_code=None,
                             line_item_description="(Missing Item Description)",
-                            currency="USD",
+                            currency=case_currency,
                             amount_at_risk=qty * price,
                             explanation="Supplier Invoice contains an unidentifiable line item with no item code or description.",
                             source_evidence={"line_item": item},
@@ -383,7 +403,7 @@ class ReconciliationService:
                             severity="CRITICAL",
                             item_code=itm.get("item_code"),
                             line_item_description=item_desc,
-                            currency="USD",
+                            currency=case_currency,
                             amount_at_risk=line_risk,
                             explanation=f"Supplier Invoice contains line item '{item_desc}' which is not in the Purchase Order.",
                             source_evidence={"line_item": itm},
@@ -400,7 +420,7 @@ class ReconciliationService:
                             severity="WARNING",
                             item_code=itm.get("item_code"),
                             line_item_description=item_desc,
-                            currency="USD",
+                            currency=case_currency,
                             amount_at_risk=Decimal("0.0000"),
                             explanation=f"Goods Receipt Note contains unreferenced item '{item_desc}' not present on Purchase Order.",
                             source_evidence={"line_item": itm},
@@ -468,7 +488,7 @@ class ReconciliationService:
                                 expected_value=ordered_qty,
                                 actual_value=accepted_qty,
                                 delta_value=delta_under,
-                                currency="USD",
+                                currency=case_currency,
                                 amount_at_risk=at_risk,
                                 explanation=(
                                     f"Short delivery on '{po_desc}': PO ordered {ordered_qty}, "
@@ -490,7 +510,7 @@ class ReconciliationService:
                                 expected_value=ordered_qty,
                                 actual_value=accepted_qty,
                                 delta_value=delta_over,
-                                currency="USD",
+                                currency=case_currency,
                                 amount_at_risk=Decimal("0.0000"),
                                 explanation=(
                                     f"Over-delivery on '{po_desc}': Accepted {accepted_qty} units "
@@ -512,7 +532,7 @@ class ReconciliationService:
                             expected_value=ordered_qty,
                             actual_value=dispatched_qty,
                             delta_value=delta_partial,
-                            currency="USD",
+                            currency=case_currency,
                             amount_at_risk=delta_partial * po_unit_price,
                             explanation=(
                                 f"Partial dispatch on '{po_desc}': Delivery Challan records {dispatched_qty} "
@@ -536,7 +556,7 @@ class ReconciliationService:
                             expected_value=accepted_qty,
                             actual_value=billed_qty,
                             delta_value=excess_units,
-                            currency="USD",
+                            currency=case_currency,
                             amount_at_risk=at_risk,
                             explanation=(
                                 f"Overbilling on '{po_desc}': Invoiced for {billed_qty} units, "
@@ -560,7 +580,7 @@ class ReconciliationService:
                                 expected_value=Decimal("0.0000"),
                                 actual_value=rejected_billed,
                                 delta_value=rejected_billed,
-                                currency="USD",
+                                currency=case_currency,
                                 amount_at_risk=rejected_billed * inv_unit_price,
                                 explanation=(
                                     f"Rejected goods billed on '{po_desc}': Stores rejected {rejected_qty} units, "
@@ -591,7 +611,7 @@ class ReconciliationService:
                                 expected_value=po_unit_price,
                                 actual_value=inv_unit_price,
                                 delta_value=diff_rate,
-                                currency="USD",
+                                currency=case_currency,
                                 amount_at_risk=at_risk,
                                 explanation=(
                                     f"Price variance on '{po_desc}': Invoiced at ${inv_unit_price:,.2f} "
@@ -616,7 +636,7 @@ class ReconciliationService:
                 ReconciliationDiscrepancy(
                     discrepancy_type="CALCULATION_DISCREPANCY",
                     severity="WARNING",
-                    currency="USD",
+                    currency=case_currency,
                     expected_value=calc_po_subtotal,
                     actual_value=po_subtotal,
                     delta_value=abs(calc_po_subtotal - po_subtotal),
@@ -632,7 +652,7 @@ class ReconciliationService:
                     ReconciliationDiscrepancy(
                         discrepancy_type="TAX_DISCREPANCY",
                         severity="WARNING",
-                        currency="USD",
+                        currency=case_currency,
                         expected_value=po_subtotal + po_tax,
                         actual_value=po_total,
                         delta_value=abs((po_subtotal + po_tax) - po_total),
@@ -660,7 +680,7 @@ class ReconciliationService:
                     ReconciliationDiscrepancy(
                         discrepancy_type="CALCULATION_DISCREPANCY",
                         severity="CRITICAL",
-                        currency="USD",
+                        currency=case_currency,
                         expected_value=calc_inv_sub,
                         actual_value=inv_sub,
                         delta_value=abs(calc_inv_sub - inv_sub),
@@ -678,7 +698,7 @@ class ReconciliationService:
                         ReconciliationDiscrepancy(
                             discrepancy_type="TAX_DISCREPANCY",
                             severity="WARNING",
-                            currency="USD",
+                            currency=case_currency,
                             expected_value=inv_sub + inv_tax,
                             actual_value=inv_grand,
                             delta_value=abs((inv_sub + inv_tax) - inv_grand),
@@ -704,7 +724,7 @@ class ReconciliationService:
                         ReconciliationDiscrepancy(
                             discrepancy_type="TOTAL_MISMATCH",
                             severity="CRITICAL",
-                            currency="USD",
+                            currency=case_currency,
                             expected_value=po_total,
                             actual_value=total_billed_grand,
                             delta_value=diff_tot,

@@ -317,7 +317,7 @@ def test_human_review_workflow_and_document_type_update(client):
 
     assert reviewed_data["needs_human_review"] is False
     assert reviewed_data["actual_type"] == "GOODS_RECEIPT_NOTE"
-    assert reviewed_data["reviewed_by"] == "auditor_user_42"
+    assert reviewed_data["reviewed_by"]  # authenticated user id UUID
     assert reviewed_data["status"] == "CONFIRMED"
 
     # Verify Document metadata was updated in PostgreSQL

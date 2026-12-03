@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -16,14 +17,26 @@ from fastapi import (
     status,
 )
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from apps.api.auth.deps import get_current_user, require_document_access, require_roles
+from apps.api.auth.roles import AuthRole, ensure_document_access
 from apps.api.database import get_db
-from apps.api.models import Document, PurchaseOrder, Supplier
+from apps.api.models import (
+    Case,
+    CaseAuditEvent,
+    Document,
+    PurchaseOrder,
+    Supplier,
+    User,
+)
+from apps.api.queue import enqueue_task
 from apps.api.schemas import (
     ClassificationResponse,
     ClassifyDocumentRequest,
     DocumentResponse,
+    UploadDocumentResponse,
     ExtractDocumentRequest,
     ExtractionResponse,
     HumanReviewRequest,
@@ -46,6 +59,7 @@ from apps.api.services.ocr_service import (
     DocumentNotFoundError,
     DocumentOcrService,
 )
+from apps.api.services.document_processing_service import process_document
 from apps.api.storage import (
     FileNotFoundInStorageError,
     StorageBackend,
@@ -123,27 +137,49 @@ def _validate_file_content(ext: str, content: bytes) -> None:
 
 @router.post(
     "/upload",
-    response_model=DocumentResponse,
+    response_model=UploadDocumentResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload and register a document",
 )
 async def upload_document(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    document_type: str = Form(..., description="Document type: PURCHASE_ORDER, DELIVERY_CHALLAN, GOODS_RECEIPT_NOTE, SUPPLIER_INVOICE"),
+    document_type: Optional[str] = Form(None, description="Document type: PURCHASE_ORDER, DELIVERY_CHALLAN, GOODS_RECEIPT_NOTE, SUPPLIER_INVOICE, or AUTO"),
     document_number: Optional[str] = Form(None),
     po_reference: Optional[str] = Form(None),
     supplier_id: Optional[uuid.UUID] = Form(None),
     purchase_order_id: Optional[uuid.UUID] = Form(None),
+    skip_content_validation: bool = Form(False, description="Set true to bypass classifier content check (admin use only)"),
+    case_id: Optional[uuid.UUID] = Form(None, description="Case this document belongs to"),
     db: Session = Depends(get_db),
     storage: StorageBackend = Depends(get_storage_service),
+    current_user: User = Depends(get_current_user),
 ):
-    # 1. Validate document type
-    try:
-        validated_doc_type = normalize_document_type(document_type)
-    except ValueError as exc:
+    # 1. Validate document type (AUTO is resolved from the file content below)
+    requested_type = (document_type or "AUTO").strip().upper()
+    is_auto = requested_type in ("", "AUTO")
+
+    validated_doc_type: Optional[str] = None
+    if not is_auto:
+        try:
+            validated_doc_type = normalize_document_type(requested_type)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            )
+
+        ensure_document_access(current_user, validated_doc_type)
+
+    if skip_content_validation and current_user.role != AuthRole.ADMIN.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only ADMIN users may bypass document content validation.",
+        )
+    if skip_content_validation and is_auto:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            detail="document_type is required when content validation is skipped.",
         )
 
     # 2. Validate filename and extension
@@ -181,6 +217,78 @@ async def upload_document(
     # 4. Validate file content signatures and structure
     _validate_file_content(ext, content)
 
+    # 4b. Content validation - classify the document and check procurement keyword density
+    validation_warnings: list = []
+    classifier_predicted_type = None
+    classifier_confidence = None
+    type_match = None
+
+    if not skip_content_validation:
+        try:
+            from apps.api.services.document_validation_service import DocumentContentValidator
+            validator = DocumentContentValidator()
+            mime_for_validation = MIME_MAP.get(ext, file.content_type or "application/octet-stream")
+            val_result = validator.validate(
+                content=content,
+                mime_type=mime_for_validation,
+                declared_type="AUTO" if is_auto else (validated_doc_type or ""),
+                filename=clean_filename,
+            )
+
+            classifier_predicted_type = val_result.predicted_type
+            classifier_confidence = val_result.classifier_confidence if val_result.classifier_confidence > 0 else None
+            type_match = val_result.type_match
+
+            if not val_result.is_valid:
+                # Hard block - this file is not a procurement document
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={
+                        "message": "Document content validation failed.",
+                        "errors": val_result.errors,
+                        "warnings": val_result.warnings,
+                        "classifier_predicted_type": val_result.predicted_type,
+                        "classifier_confidence": round(val_result.classifier_confidence, 3),
+                    },
+                )
+
+            if is_auto:
+                detected = (val_result.predicted_type or "").strip().upper()
+                if detected not in (
+                    "PURCHASE_ORDER",
+                    "DELIVERY_CHALLAN",
+                    "GOODS_RECEIPT_NOTE",
+                    "SUPPLIER_INVOICE",
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail={
+                            "message": "Could not detect the document type automatically. Please choose the document type and upload again.",
+                            "errors": ["Document type detection was inconclusive."],
+                            "warnings": val_result.warnings,
+                            "classifier_predicted_type": val_result.predicted_type,
+                            "classifier_confidence": round(val_result.classifier_confidence, 3),
+                        },
+                    )
+                validated_doc_type = detected
+                ensure_document_access(
+                    current_user, validated_doc_type, allow_any_procurement=True
+                )
+
+            validation_warnings = val_result.warnings
+        except HTTPException:
+            raise
+        except Exception as exc:
+            # Validation is best-effort; log but don't block a valid file format
+            import logging
+            logging.getLogger(__name__).warning("Content validation failed (non-fatal): %s", exc)
+
+    if validated_doc_type is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="document_type is required.",
+        )
+
     # 5. Check SHA-256 for duplicate rejection
     sha256 = hashlib.sha256(content).hexdigest()
     existing_doc = db.query(Document).filter(Document.sha256 == sha256).first()
@@ -216,6 +324,40 @@ async def upload_document(
                 detail="Supplier ID does not match the supplier on the referenced purchase order",
             )
 
+    # Validate case if provided
+    case_obj = None
+    if case_id:
+        case_obj = db.query(Case).filter(Case.id == case_id).first()
+        if not case_obj:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Case '{case_id}' not found",
+            )
+        if case_obj.status == "CLOSED":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Closed cases cannot accept new documents.",
+            )
+        duplicate_type = (
+            db.query(Document)
+            .filter(
+                Document.case_id == case_id,
+                Document.document_type == validated_doc_type,
+            )
+            .first()
+        )
+        if duplicate_type:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"This case already has a {validated_doc_type} document. "
+                    "Request a review claim to replace it."
+                ),
+            )
+        # Pre-fill po_reference from the case if not supplied
+        if not po_reference and case_obj.po_number:
+            po_reference = case_obj.po_number
+
     # Determine MIME type
     mime_type = MIME_MAP.get(ext, file.content_type or "application/octet-stream")
 
@@ -241,6 +383,7 @@ async def upload_document(
         po_reference=po_reference,
         purchase_order_id=purchase_order_id,
         supplier_id=supplier_id,
+        case_id=case_id,
         sha256=sha256,
         s3_key=storage_key,
         file_name=clean_filename,
@@ -251,6 +394,26 @@ async def upload_document(
 
     try:
         db.add(doc)
+        db.flush()
+        if case_obj is not None:
+            case_obj.status = "OPEN"
+            case_obj.reconciliation_run_id = None
+            db.add(
+                CaseAuditEvent(
+                    case_id=case_obj.id,
+                    document_id=doc.id,
+                    action="DOCUMENT_RECEIVED",
+                    actor_email=current_user.email,
+                    actor_name=current_user.full_name or current_user.email,
+                    actor_role=current_user.role,
+                    details={
+                        "document_id": str(doc.id),
+                        "document_type": validated_doc_type,
+                        "document_number": document_number,
+                        "file_name": clean_filename,
+                    },
+                )
+            )
         db.commit()
         db.refresh(doc)
     except Exception as exc:
@@ -265,7 +428,19 @@ async def upload_document(
             detail=f"Database persistence failure: {exc}",
         )
 
-    return doc
+    # Build enriched response
+    response_data = UploadDocumentResponse.model_validate(doc)
+    response_data.classifier_predicted_type = classifier_predicted_type
+    response_data.classifier_confidence = round(classifier_confidence, 3) if classifier_confidence is not None else None
+    response_data.type_match = type_match
+    response_data.validation_warnings = validation_warnings
+
+    if not enqueue_task(
+        "process_document", {"document_id": str(document_id)}
+    ):
+        background_tasks.add_task(process_document, document_id)
+
+    return response_data
 
 
 @router.get(
@@ -278,6 +453,8 @@ def list_documents(
     po_reference: Optional[str] = Query(None, description="Filter by PO reference"),
     supplier_id: Optional[uuid.UUID] = Query(None, description="Filter by supplier ID"),
     purchase_order_id: Optional[uuid.UUID] = Query(None, description="Filter by purchase order ID"),
+    status_filter: Optional[str] = Query(None, alias="status", description="Filter by document status"),
+    q: Optional[str] = Query(None, description="Search document number, PO reference or file name"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -300,8 +477,48 @@ def list_documents(
     if purchase_order_id:
         query = query.filter(Document.purchase_order_id == purchase_order_id)
 
+    if status_filter:
+        query = query.filter(Document.status == status_filter.strip().upper())
+
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                Document.document_number.ilike(term),
+                Document.po_reference.ilike(term),
+                Document.file_name.ilike(term),
+            )
+        )
+
     query = query.order_by(Document.created_at.desc())
     return query.offset(offset).limit(limit).all()
+
+
+@router.get(
+    "/stats",
+    summary="Aggregate document counts by status and type",
+)
+def document_stats(db: Session = Depends(get_db)):
+    from apps.api.cache import get_cache, set_cache
+    from apps.api.config import load_settings as _ls
+    cache_key = "documents:stats"
+    hit = get_cache(cache_key)
+    if hit is not None:
+        return hit
+    total = db.query(func.count(Document.id)).scalar() or 0
+    by_status = dict(
+        db.query(Document.status, func.count(Document.id))
+        .group_by(Document.status)
+        .all()
+    )
+    by_type = dict(
+        db.query(Document.document_type, func.count(Document.id))
+        .group_by(Document.document_type)
+        .all()
+    )
+    result = {"total": total, "by_status": by_status, "by_type": by_type}
+    set_cache(cache_key, result, _ls().cache_ttl_seconds)
+    return result
 
 
 @router.get(
@@ -328,6 +545,7 @@ def get_document(
 )
 def download_document(
     document_id: uuid.UUID,
+    inline: bool = Query(False, description="Render in the browser instead of downloading"),
     db: Session = Depends(get_db),
     storage: StorageBackend = Depends(get_storage_service),
 ):
@@ -366,8 +584,9 @@ def download_document(
     original_filename = doc.file_name or f"{doc.id}.bin"
     encoded_filename = quote(original_filename)
 
+    disposition = "inline" if inline else "attachment"
     headers = {
-        "Content-Disposition": f'attachment; filename="{original_filename}"; filename*=UTF-8\'\'{encoded_filename}',
+        "Content-Disposition": f'{disposition}; filename="{original_filename}"; filename*=UTF-8\'\'{encoded_filename}',
     }
     if doc.file_size:
         headers["Content-Length"] = str(doc.file_size)
@@ -409,6 +628,10 @@ def get_extraction_service(
     response_model=OcrRunResponse,
     status_code=status.HTTP_200_OK,
     summary="Trigger OCR extraction on a document",
+    dependencies=[
+        Depends(require_roles(AuthRole.FINANCE)),
+        Depends(require_document_access),
+    ],
 )
 def process_document_ocr(
     document_id: uuid.UUID,
@@ -440,6 +663,7 @@ def process_document_ocr(
     "/{document_id}/ocr",
     response_model=List[OcrRunResponse],
     summary="List all OCR runs for a document",
+    dependencies=[Depends(require_roles(AuthRole.FINANCE))],
 )
 def list_document_ocr_runs(
     document_id: uuid.UUID,
@@ -455,6 +679,7 @@ def list_document_ocr_runs(
     "/{document_id}/ocr/{ocr_run_id}",
     response_model=OcrRunResponse,
     summary="Retrieve a specific OCR run with page breakdown",
+    dependencies=[Depends(require_roles(AuthRole.FINANCE))],
 )
 def get_document_ocr_run(
     document_id: uuid.UUID,
@@ -549,11 +774,13 @@ def get_document_classification(
     "/{document_id}/classifications/{classification_id}/review",
     response_model=ClassificationResponse,
     summary="Submit human review / correction for a classification",
+    dependencies=[Depends(require_document_access)],
 )
 def review_document_classification(
     document_id: uuid.UUID,
     classification_id: uuid.UUID,
     payload: HumanReviewRequest,
+    auth_actor: str = Depends(require_document_access),
     service: DocumentClassificationService = Depends(get_classification_service),
 ):
     try:
@@ -561,7 +788,7 @@ def review_document_classification(
             document_id=document_id,
             classification_id=classification_id,
             actual_type=payload.actual_type,
-            reviewer_id=payload.reviewer_id,
+            reviewer_id=auth_actor,
             notes=payload.notes,
         )
     except (DocumentNotFoundError, ClassificationNotFoundError) as exc:
@@ -582,6 +809,7 @@ def review_document_classification(
     response_model=ExtractionResponse,
     status_code=status.HTTP_200_OK,
     summary="Trigger structured data extraction on a document",
+    dependencies=[Depends(require_document_access)],
 )
 def extract_document_data(
     document_id: uuid.UUID,
@@ -603,6 +831,9 @@ def extract_document_data(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         )
     except Exception as exc:
+        import traceback
+        import logging
+        logging.getLogger(__name__).error("Extraction error: %s\n%s", exc, traceback.format_exc())
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Extraction failure: {exc}",

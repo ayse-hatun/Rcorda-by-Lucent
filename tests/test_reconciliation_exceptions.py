@@ -1,4 +1,4 @@
-"""Focused tests for persistent reconciliation exception management."""
+﻿"""Focused tests for persistent reconciliation exception management."""
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -13,6 +13,11 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.database import get_engine
+
+# Audit identity is always derived from the authenticated user. The shared
+# pytest override (tests/conftest.py) authenticates every request as this
+# stable fake ADMIN, so server-recorded actors are deterministic.
+AUTH_ACTOR_ID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "test-user-admin"))
 from apps.api.main import app
 from apps.api.models import (
     Document,
@@ -318,7 +323,7 @@ def test_create_exceptions_from_run_is_idempotent(client):
     assert critical["currency"] == "USD"
     assert critical["status"] == "OPEN"
     assert critical["reconciliation_run_id"] == case["run_id"]
-    assert critical["created_by"] == "RECON_ENGINE"
+    assert critical["created_by"] == AUTH_ACTOR_ID
     assert critical["created_at"] is not None
     assert critical["history"][0]["action"] == "CREATED"
 
@@ -410,7 +415,7 @@ def test_exception_lifecycle_resolution_and_history(client):
     assert resolved_payload["resolution_supporting_information"] == {
         "credit_note": "CN-1"
     }
-    assert resolved_payload["resolved_by"] == "FINANCE"
+    assert resolved_payload["resolved_by"] == AUTH_ACTOR_ID
     assert resolved_payload["resolved_at"] is not None
 
     second_resolve = client.post(
@@ -463,9 +468,9 @@ def test_exception_lifecycle_resolution_and_history(client):
         ("REOPENED", "RESOLVED"),
     ]
     assert history[0]["note"] == case["discrepancy_specs"][0]["explanation"]
-    assert history[1]["actor_id"] == "REVIEWER"
+    assert history[1]["actor_id"] == AUTH_ACTOR_ID
     assert history[1]["note"] == "Investigating with procurement."
-    assert history[2]["actor_id"] == "FINANCE"
+    assert history[2]["actor_id"] == AUTH_ACTOR_ID
     assert history[2]["note"] == "Credit note CN-1 applied to the invoice."
     assert history[3]["note"] == "Supplier disputed the credit note."
     assert history[4]["note"] == "Revised credit note CN-2 applied."
@@ -507,7 +512,7 @@ def test_exception_rejection_and_reopen_transitions(client):
     assert rejected.status_code == 200, rejected.text
     rejected_payload = rejected.json()
     assert rejected_payload["status"] == "REJECTED"
-    assert rejected_payload["resolved_by"] == "REVIEWER"
+    assert rejected_payload["resolved_by"] == AUTH_ACTOR_ID
     assert rejected_payload["resolved_at"] is not None
     assert rejected_payload["resolution_notes"] == (
         "Discrepancy is within agreed contract tolerance."
@@ -579,7 +584,7 @@ def test_exception_persistence_filters_and_immutable_history(client):
         stored = db.get(ReconciliationException, uuid.UUID(exception_id))
         assert stored.status == "RESOLVED"
         assert stored.resolution_notes == "Supplier issued a corrective invoice."
-        assert stored.resolved_by == "FINANCE"
+        assert stored.resolved_by == AUTH_ACTOR_ID
         assert stored.resolved_at is not None
         assert stored.created_at is not None
         assert stored.updated_at is not None
@@ -675,7 +680,7 @@ def test_reconciliation_auto_creates_exceptions(client):
     assert overbilled["supplier_name"] == chain["supplier_name"]
     assert overbilled["po_reference"] == chain["po_reference"]
     assert overbilled["status"] == "OPEN"
-    assert overbilled["created_by"] == "RECON_ENGINE"
+    assert overbilled["created_by"] == AUTH_ACTOR_ID
     assert overbilled["history"][0]["action"] == "CREATED"
 
 
@@ -819,12 +824,14 @@ def test_repeated_transitions_rejected_and_status_resolution_persists_support(cl
         ).status_code
         == 200
     )
+    # Repeating the same status without a note is not a transition and is
+    # rejected as an invalid update (same-status annotations require a note).
     assert (
         client.patch(
             f"{base_url}/status",
             json={"status": "UNDER_REVIEW", "actor": "REVIEWER"},
         ).status_code
-        == 409
+        == 422
     )
     assert (
         client.patch(
@@ -848,7 +855,7 @@ def test_repeated_transitions_rejected_and_status_resolution_persists_support(cl
     assert payload["status"] == "RESOLVED"
     assert payload["resolution_notes"] == "Approved by finance controller."
     assert payload["resolution_supporting_information"] == {"approval": "APR-1"}
-    assert payload["resolved_by"] == "FINANCE"
+    assert payload["resolved_by"] == AUTH_ACTOR_ID
     assert payload["resolved_at"] is not None
 
     assert (
@@ -856,7 +863,7 @@ def test_repeated_transitions_rejected_and_status_resolution_persists_support(cl
             f"{base_url}/status",
             json={"status": "RESOLVED", "actor": "FINANCE"},
         ).status_code
-        == 409
+        == 422
     )
     assert (
         client.patch(
@@ -875,5 +882,5 @@ def test_repeated_transitions_rejected_and_status_resolution_persists_support(cl
         stored = db.get(ReconciliationException, uuid.UUID(exception_id))
         assert stored.resolution_notes == "Approved by finance controller."
         assert stored.resolution_supporting_information == {"approval": "APR-1"}
-        assert stored.resolved_by == "FINANCE"
+        assert stored.resolved_by == AUTH_ACTOR_ID
         assert stored.resolved_at is not None

@@ -1,8 +1,10 @@
 import os
+import time
 from typing import Generator, Optional
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from apps.api.config import load_settings
@@ -16,25 +18,60 @@ class Base(DeclarativeBase):
 _engine: Optional[Engine] = None
 _session_factory: Optional[sessionmaker[Session]] = None
 
+_MAX_RETRIES = 5
+_BACKOFF = 2.0  # seconds (multiplied by attempt number)
+
+
+def _make_engine(url: str) -> Engine:
+    """Create a SQLAlchemy engine for the given URL."""
+    c_args = {"prepare_threshold": None} if ("psycopg" in url or url.startswith("postgresql://")) else {}
+    pool_size = int(os.getenv("DB_POOL_SIZE", "10"))
+    max_overflow = int(os.getenv("DB_MAX_OVERFLOW", "10"))
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        pool_recycle=300,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_timeout=30,
+        connect_args=c_args,
+    )
+
 
 def get_engine(database_url: Optional[str] = None) -> Engine:
     """
     Get or create the shared SQLAlchemy engine.
-    If database_url is provided, creates and returns a new engine for that URL.
-    Otherwise, uses the DATABASE_URL from application configuration.
+
+    If `database_url` is provided, creates and returns a new engine for that URL.
+    Otherwise uses the DATABASE_URL from application configuration.
+
+    Both paths retry up to _MAX_RETRIES times on OperationalError (e.g. DNS failures).
     """
     global _engine
-    if database_url:
-        return create_engine(database_url, pool_pre_ping=True)
 
+    if database_url:
+        # Explicit URL — create a fresh engine with retry
+        for attempt in range(1, _MAX_RETRIES + 1):
+            try:
+                return _make_engine(database_url)
+            except OperationalError as exc:
+                if attempt == _MAX_RETRIES:
+                    raise
+                print(f"[DB] Engine creation failed (attempt {attempt}/{_MAX_RETRIES}): {exc}")
+                time.sleep(_BACKOFF * attempt)
+
+    # Default — use cached engine or create one with retry
     if _engine is None:
         url = load_settings().require_postgres_url()
-        _engine = create_engine(
-            url,
-            pool_pre_ping=True,
-            pool_size=10,
-            max_overflow=20,
-        )
+        for attempt in range(1, _MAX_RETRIES + 1):
+            try:
+                _engine = _make_engine(url)
+                break
+            except OperationalError as exc:
+                if attempt == _MAX_RETRIES:
+                    raise
+                print(f"[DB] Engine creation failed (attempt {attempt}/{_MAX_RETRIES}): {exc}")
+                time.sleep(_BACKOFF * attempt)
     return _engine
 
 

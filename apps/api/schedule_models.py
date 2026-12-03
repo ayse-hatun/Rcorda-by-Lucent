@@ -7,10 +7,10 @@ schedule layer can be imported independently and kept decoupled from the core
 procurement entities.
 
 Table naming convention mirrors the SQLite schema:
-  schedule_po_items            ← po_items (scoped to avoid clash with purchase_order_items)
+  schedule_po_items            <- po_items (scoped to avoid clash with purchase_order_items)
   delivery_schedules
   schedule_amendments
-  evidence_documents_schedule  ← evidence_documents (scoped to avoid clash with documents)
+  evidence_documents_schedule  <- evidence_documents (scoped to avoid clash with documents)
   source_document_lines
   source_document_line_po_items
   quantity_allocations

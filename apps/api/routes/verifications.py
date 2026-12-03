@@ -6,6 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from apps.api.auth.deps import require_document_access
 from apps.api.database import get_db
 from apps.api.schemas import (
     AddLineItemRequest,
@@ -71,17 +72,19 @@ def get_or_create_verification(
     "/{document_id}/verification/claim",
     response_model=VerificationResponse,
     summary="Claim a verification task for review",
+    dependencies=[Depends(require_document_access)],
 )
 def claim_verification(
     document_id: uuid.UUID,
     payload: ClaimReviewRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
         return service.claim_review(
             verification_id=v_id,
-            reviewer_id=payload.reviewer_id,
+            reviewer_id=auth_actor,
             expected_version=payload.expected_version,
         )
     except DocumentNotFoundError as exc:
@@ -102,17 +105,19 @@ def claim_verification(
     "/{document_id}/verification/release",
     response_model=VerificationResponse,
     summary="Release claimed review back to pending pool",
+    dependencies=[Depends(require_document_access)],
 )
 def release_verification_claim(
     document_id: uuid.UUID,
     payload: ReleaseReviewRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
         return service.release_claim(
             verification_id=v_id,
-            reviewer_id=payload.reviewer_id,
+            reviewer_id=auth_actor,
             expected_version=payload.expected_version,
         )
     except (DocumentNotFoundError, VerificationNotFoundError) as exc:
@@ -131,11 +136,13 @@ def release_verification_claim(
     "/{document_id}/verification/correct-field",
     response_model=VerificationResponse,
     summary="Correct a specific field value on the verification session",
+    dependencies=[Depends(require_document_access)],
 )
 def correct_verification_field(
     document_id: uuid.UUID,
     payload: CorrectFieldRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
@@ -143,7 +150,7 @@ def correct_verification_field(
             verification_id=v_id,
             field_name=payload.field_name,
             corrected_value=payload.corrected_value,
-            corrected_by=payload.corrected_by,
+            corrected_by=auth_actor,
             expected_version=payload.expected_version,
             reason=payload.reason,
         )
@@ -163,11 +170,13 @@ def correct_verification_field(
     "/{document_id}/verification/correct-line-item",
     response_model=VerificationResponse,
     summary="Correct fields on an existing line item",
+    dependencies=[Depends(require_document_access)],
 )
 def correct_verification_line_item(
     document_id: uuid.UUID,
     payload: CorrectLineItemRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
@@ -175,7 +184,7 @@ def correct_verification_line_item(
             verification_id=v_id,
             line_item_index=payload.line_item_index,
             item_updates=payload.item_updates,
-            corrected_by=payload.corrected_by,
+            corrected_by=auth_actor,
             expected_version=payload.expected_version,
             reason=payload.reason,
         )
@@ -195,18 +204,20 @@ def correct_verification_line_item(
     "/{document_id}/verification/add-line-item",
     response_model=VerificationResponse,
     summary="Add a new line item to verified data",
+    dependencies=[Depends(require_document_access)],
 )
 def add_verification_line_item(
     document_id: uuid.UUID,
     payload: AddLineItemRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
         return service.add_line_item(
             verification_id=v_id,
             line_item=payload.line_item,
-            corrected_by=payload.corrected_by,
+            corrected_by=auth_actor,
             expected_version=payload.expected_version,
             reason=payload.reason,
         )
@@ -226,18 +237,20 @@ def add_verification_line_item(
     "/{document_id}/verification/delete-line-item",
     response_model=VerificationResponse,
     summary="Delete a line item from verified data",
+    dependencies=[Depends(require_document_access)],
 )
 def delete_verification_line_item(
     document_id: uuid.UUID,
     payload: DeleteLineItemRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
         return service.delete_line_item(
             verification_id=v_id,
             line_item_index=payload.line_item_index,
-            corrected_by=payload.corrected_by,
+            corrected_by=auth_actor,
             expected_version=payload.expected_version,
             reason=payload.reason,
         )
@@ -257,17 +270,19 @@ def delete_verification_line_item(
     "/{document_id}/verification/approve",
     response_model=VerificationResponse,
     summary="Approve verification session and synchronize verified fields",
+    dependencies=[Depends(require_document_access)],
 )
 def approve_verification(
     document_id: uuid.UUID,
     payload: ApproveVerificationRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
         return service.approve_verification(
             verification_id=v_id,
-            reviewer_id=payload.reviewer_id,
+            reviewer_id=auth_actor,
             expected_version=payload.expected_version,
             notes=payload.notes,
         )
@@ -287,17 +302,19 @@ def approve_verification(
     "/{document_id}/verification/reject",
     response_model=VerificationResponse,
     summary="Reject document verification with reason",
+    dependencies=[Depends(require_document_access)],
 )
 def reject_verification(
     document_id: uuid.UUID,
     payload: RejectVerificationRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
         return service.reject_verification(
             verification_id=v_id,
-            reviewer_id=payload.reviewer_id,
+            reviewer_id=auth_actor,
             expected_version=payload.expected_version,
             reason=payload.reason,
             notes=payload.notes,
@@ -318,17 +335,19 @@ def reject_verification(
     "/{document_id}/verification/resubmit",
     response_model=VerificationResponse,
     summary="Resubmit rejected verification for re-review",
+    dependencies=[Depends(require_document_access)],
 )
 def resubmit_verification(
     document_id: uuid.UUID,
     payload: ResubmitVerificationRequest,
     service: DocumentVerificationService = Depends(get_verification_service),
+    auth_actor: str = Depends(require_document_access),
 ):
     try:
         v_id = _resolve_verification_id(document_id, service)
         return service.resubmit_verification(
             verification_id=v_id,
-            actor_id=payload.actor_id,
+            actor_id=auth_actor,
             expected_version=payload.expected_version,
             reason=payload.reason,
         )

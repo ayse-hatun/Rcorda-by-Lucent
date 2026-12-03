@@ -15,6 +15,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.main import app
+from tests.conftest import FAKE_USERS
+
+_AUTH_ADMIN_ID = str(FAKE_USERS["ADMIN"].id)
 
 
 client = TestClient(app, raise_server_exceptions=True)
@@ -177,7 +180,7 @@ class TestAmendments:
         }).json()
         sid = sched["schedule_id"]
 
-        # Propose
+        # Propose (requested_by is ignored — the authenticated user is recorded)
         r = client.post(f"{BASE}/schedules/{sid}/amendments", json={
             "proposed_quantity": "250",
             "proposed_expected_date": "2024-08-15",
@@ -188,14 +191,14 @@ class TestAmendments:
         assert amend["status"] == "PENDING_APPROVAL"
         assert Decimal(amend["previous_quantity"]) == Decimal("300")
 
-        # Approve
+        # Approve (approved_by is ignored — the authenticated user is recorded)
         r2 = client.post(f"{BASE}/amendments/{amend['amendment_id']}/approve", json={
             "approved_by": "manager@example.com",
         })
         assert r2.status_code == 200
         approved = r2.json()
         assert approved["status"] == "APPROVED"
-        assert approved["approved_by"] == "manager@example.com"
+        assert approved["approved_by"] == _AUTH_ADMIN_ID
 
         # Schedule quantity updated
         bundle = client.get(f"{BASE}/po-items/{pid}").json()
@@ -225,7 +228,7 @@ class TestAmendments:
         bundle = client.get(f"{BASE}/po-items/{pid}").json()
         hist = bundle["schedules"][0]["amendment_history"]
         assert len(hist) == 1
-        assert hist[0]["approved_by"] == "cfo@test.com"
+        assert hist[0]["approved_by"] == _AUTH_ADMIN_ID
 
 
 class TestAllocations:

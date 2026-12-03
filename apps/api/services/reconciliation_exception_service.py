@@ -106,9 +106,14 @@ class ReconciliationExceptionService:
         )
 
         created_any = False
+        # Pre-resolve PO context and related doc IDs and attach to run to avoid N*queries while keeping signature unchanged
+        run._cached_po_context = self._resolve_purchase_order_context(run)
+        run._cached_related_ids = self._related_document_ids(run)
+
         for discrepancy in run.discrepancies:
             if discrepancy.id in existing_discrepancy_ids:
                 continue
+            # Pass cached context as attribute on run or call directly to be 100% signature-compatible with monkeypatches
             exception = self._build_exception(discrepancy, run, actor)
             self.db.add(exception)
             created_any = True
@@ -272,6 +277,36 @@ class ReconciliationExceptionService:
                 f"Unsupported exception status '{new_status}'."
             )
 
+        # A same-status update is an annotation, not a transition: it lets the
+        # workspace append an investigation note or assign an owner queue
+        # without mutating lifecycle state.
+        if requested_status == exception.status:
+            if not (note and note.strip()) and not supporting_information:
+                raise InvalidExceptionStatusError(
+                    "A same-status update requires a note or supporting information."
+                )
+            actor = self._normalize_actor(actor)
+            details = self._as_json_dict(supporting_information)
+            exception.updated_at = datetime.now(timezone.utc)
+            action = (
+                "ASSIGNED"
+                if details and details.get("assigned_department")
+                else "COMMENT"
+            )
+            exception.history.append(
+                self._build_history_entry(
+                    action=action,
+                    actor_id=actor,
+                    from_status=exception.status,
+                    to_status=exception.status,
+                    note=note.strip() if note else None,
+                    details=details,
+                )
+            )
+            self.db.commit()
+            self.db.refresh(exception)
+            return exception
+
         allowed = self.VALID_TRANSITIONS.get(exception.status, frozenset())
         if requested_status not in allowed:
             raise InvalidExceptionTransitionError(
@@ -284,6 +319,7 @@ class ReconciliationExceptionService:
         now = datetime.now(timezone.utc)
 
         exception.status = requested_status
+        exception.updated_at = now
         if requested_status in {self.RESOLVED, self.REJECTED}:
             if note:
                 exception.resolution_notes = note
@@ -341,6 +377,7 @@ class ReconciliationExceptionService:
         now = datetime.now(timezone.utc)
 
         exception.status = self.RESOLVED
+        exception.updated_at = now
         exception.resolution_notes = resolution_notes.strip()
         exception.resolution_supporting_information = self._as_json_dict(
             supporting_information
@@ -368,8 +405,15 @@ class ReconciliationExceptionService:
         run: ReconciliationRun,
         actor: str,
     ) -> ReconciliationException:
-        supplier_name, po_reference = self._resolve_purchase_order_context(run)
-        related_document_ids = self._related_document_ids(run)
+        if hasattr(run, "_cached_po_context"):
+            supplier_name, po_reference = run._cached_po_context
+        else:
+            supplier_name, po_reference = self._resolve_purchase_order_context(run)
+
+        if hasattr(run, "_cached_related_ids"):
+            related_document_ids = run._cached_related_ids
+        else:
+            related_document_ids = self._related_document_ids(run)
 
         exception = ReconciliationException(
             discrepancy_id=discrepancy.id,
@@ -386,7 +430,7 @@ class ReconciliationExceptionService:
                 if discrepancy.amount_at_risk is not None
                 else Decimal("0.0000")
             ),
-            currency=discrepancy.currency or "USD",
+            currency=discrepancy.currency or "PKR",
             status=self.OPEN,
             item_code=discrepancy.item_code,
             line_item_description=discrepancy.line_item_description,

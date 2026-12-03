@@ -6,17 +6,23 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from apps.api.auth.deps import require_roles
+from apps.api.cache import get_cache, set_cache, invalidate_prefix
 from apps.api.database import get_db
 from apps.api.models import Supplier
+from apps.api.auth.roles import AuthRole
 from apps.api.schemas import SupplierCreate, SupplierResponse, SupplierUpdate
 
 router = APIRouter()
+
+_SUPPLIERS_CACHE_PREFIX = "suppliers:list:"
 
 
 @router.post(
     "",
     response_model=SupplierResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
     summary="Create a new supplier",
 )
 def create_supplier(payload: SupplierCreate, db: Session = Depends(get_db)):
@@ -44,6 +50,7 @@ def create_supplier(payload: SupplierCreate, db: Session = Depends(get_db)):
         db.add(supplier)
         db.commit()
         db.refresh(supplier)
+        invalidate_prefix("suppliers:")
     except IntegrityError as e:
         db.rollback()
         if "code" in str(e).lower():
@@ -66,12 +73,17 @@ def create_supplier(payload: SupplierCreate, db: Session = Depends(get_db)):
     summary="List suppliers with pagination and search filter",
 )
 def list_suppliers(
-    limit: int = Query(50, ge=1, le=100, description="Page limit"),
+    limit: int = Query(50, ge=1, le=500, description="Page limit"),
     offset: int = Query(0, ge=0, description="Page offset"),
     search: Optional[str] = Query(None, description="Search by name or code"),
     db: Session = Depends(get_db),
 ):
     """List suppliers with pagination and optional search filter."""
+    cache_key = f"{_SUPPLIERS_CACHE_PREFIX}{limit}:{offset}:{search or ''}"
+    hit = get_cache(cache_key)
+    if hit is not None:
+        return hit
+
     stmt = select(Supplier)
 
     if search:
@@ -85,6 +97,8 @@ def list_suppliers(
 
     stmt = stmt.order_by(Supplier.name.asc()).offset(offset).limit(limit)
     results = db.execute(stmt).scalars().all()
+    serialised = [SupplierResponse.model_validate(s).model_dump(mode="json") for s in results]
+    set_cache(cache_key, serialised, ttl=120)
     return results
 
 
@@ -113,6 +127,7 @@ def get_supplier(supplier_id: uuid.UUID, db: Session = Depends(get_db)):
     "/{supplier_id}",
     response_model=SupplierResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_roles(AuthRole.PO))],
     summary="Update supplier details",
 )
 def update_supplier(

@@ -20,6 +20,7 @@ from apps.api.models import (
     Supplier,
 )
 from apps.api.storage import FileSystemStorage, get_storage_service
+from tests.conftest import FAKE_USERS
 
 
 @pytest.fixture
@@ -646,7 +647,7 @@ def test_discrepancy_projects_exception_and_updates_dashboard_and_report(client)
     )
     assert resolution.status_code == 200, resolution.text
     assert resolution.json()["status"] == "RESOLVED"
-    assert resolution.json()["resolved_by"] == "e2e_finance"
+    assert resolution.json()["resolved_by"] == str(FAKE_USERS["ADMIN"].id)
 
     history = client.get(
         f"/v1/reconciliation-exceptions/{overbilled_exception['id']}/history"

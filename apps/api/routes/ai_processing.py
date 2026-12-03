@@ -1,10 +1,10 @@
-"""AI Processing routes — batch PDF ingestion via the Recorda AI engine.
+"""AI Processing routes - batch PDF ingestion via the Recorda AI engine.
 
 Endpoints
 ---------
 POST /v1/ai/process
     Upload one or more PDF files for end-to-end processing:
-    OCR → classify → extract → match → reconcile.
+    OCR -> classify -> extract -> match -> reconcile.
     Returns transactions, extracted documents, and review queues.
 
 POST /v1/ai/reconcile
@@ -40,7 +40,7 @@ router = APIRouter()
 
 @router.post(
     "/process",
-    summary="Batch PDF processing — OCR, classify, extract, match, reconcile",
+    summary="Batch PDF processing - OCR, classify, extract, match, reconcile",
     response_model=None,
     status_code=status.HTTP_200_OK,
     dependencies=[Depends(require_roles(AuthRole.PO))],
@@ -70,11 +70,11 @@ async def process_documents(
     """
     Upload PDF procurement documents (PO, DC, GRN, Invoices) for automated:
 
-    1. **OCR** — digital extraction or RapidOCR for scanned pages  
-    2. **Classification** — TF-IDF + Logistic Regression classifier  
-    3. **Field extraction** — deterministic rule-based parser  
-    4. **Matching** — links DC/GRN/Invoice back to their PO  
-    5. **Reconciliation** — 2/3/4-way quantity and price checks  
+    1. **OCR** - digital extraction or RapidOCR for scanned pages
+    2. **Classification** - TF-IDF + Logistic Regression classifier
+    3. **Field extraction** - deterministic rule-based parser
+    4. **Matching** - links DC/GRN/Invoice back to their PO
+    5. **Reconciliation** - 2/3/4-way quantity and price checks
 
     **Response keys**
 
@@ -173,7 +173,7 @@ async def process_documents(
     summary="Re-reconcile after human corrections (no PDFs needed)",
     response_model=None,
     status_code=status.HTTP_200_OK,
-    dependencies=[Depends(require_roles(AuthRole.PO, AuthRole.FINANCE))],
+    dependencies=[Depends(require_roles(AuthRole.FINANCE))],
 )
 async def reconcile_after_correction(
     payload: Dict[str, Any],

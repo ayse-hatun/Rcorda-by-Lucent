@@ -1176,7 +1176,9 @@ def test_delivery_schedule_api_persists_amendments_allocations_and_runs(
     assert len(history_response.json()) == 1
     history = schedule_history_response.json()["schedules"][0]["amendment_history"]
     assert len(history) == 1
-    assert history[0]["approved_by"] == "manager-1"
+    from tests.conftest import FAKE_USERS
+
+    assert history[0]["approved_by"] == str(FAKE_USERS["ADMIN"].id)
     repeated_response = client.post(
         "/v1/delivery-schedules/allocations",
         json={

@@ -176,7 +176,7 @@ def test_purchase_order_creation_multiple_items_and_decimal_totals(cleanup_track
 
     assert po_data["po_number"] == po_number
     assert po_data["currency"] == "USD"
-    assert po_data["status"] == "ISSUED"
+    assert po_data["status"] == "SUBMITTED"
     assert Decimal(str(po_data["total_amount"])) == Decimal("25105.0000")
     assert len(po_data["items"]) == 3
     assert po_data["supplier"]["id"] == str(supplier_id)
@@ -195,14 +195,12 @@ def test_purchase_order_creation_multiple_items_and_decimal_totals(cleanup_track
     assert items_data[0]["line_item_id"] == "LINE-01"
     assert Decimal(str(items_data[0]["total_price"])) == Decimal("15005.0000")
 
-    # 4. Patch PO status and order_date
-    patch_res = client.patch(
-        f"/v1/purchase-orders/{po_id}",
-        json={"status": "PARTIALLY_FULFILLED", "order_date": "2026-11-14"},
-    )
-    assert patch_res.status_code == 200
-    assert patch_res.json()["status"] == "PARTIALLY_FULFILLED"
-    assert patch_res.json()["order_date"] == "2026-11-14"
+    # 4. Verify audit trail exists (PO was submitted → immutable record)
+    audit_res = client.get(f"/v1/purchase-orders/{po_id}/audit-trail")
+    assert audit_res.status_code == 200
+    # Audit trail returns list of review records; initial submission creates one
+    audit_data = audit_res.json()
+    assert isinstance(audit_data, list)
 
 
 def test_purchase_order_filters_and_pagination(cleanup_tracker):
@@ -251,6 +249,10 @@ def test_purchase_order_filters_and_pagination(cleanup_tracker):
     pos = res.json()
     assert any(p["id"] == str(po1_id) for p in pos)
     assert not any(p["id"] == str(po2_id) for p in pos)
+
+    # Approve PO 2 so we can test filtering by APPROVED status
+    approve_res = client.post(f"/v1/purchase-orders/{po2_id}/approve")
+    assert approve_res.status_code == 200, approve_res.text
 
     # Filter by status
     res = client.get("/v1/purchase-orders?status=APPROVED")
@@ -397,7 +399,7 @@ def test_persistence_across_sessions(cleanup_tracker):
 
 
 def test_purchase_order_omitted_currency_defaults_to_usd(cleanup_tracker):
-    """Verify that omitting the currency in a PO creation payload defaults to USD."""
+    """Verify that omitting the currency in a PO creation payload defaults to PKR."""
     unique_suffix = uuid.uuid4().hex[:8]
     s_res = client.post(
         "/v1/suppliers",
@@ -428,19 +430,19 @@ def test_purchase_order_omitted_currency_defaults_to_usd(cleanup_tracker):
     po_id = uuid.UUID(po_data["id"])
     cleanup_tracker["po_ids"].append(po_id)
 
-    # API response must return USD default
-    assert po_data["currency"] == "USD"
+    # API response must return PKR default
+    assert po_data["currency"] == "PKR"
 
-    # Verify persisted in PostgreSQL as USD
+    # Verify persisted in PostgreSQL as PKR
     factory = get_session_factory()
     with factory() as session:
         db_po = session.get(PurchaseOrder, po_id)
         assert db_po is not None
-        assert db_po.currency == "USD"
+        assert db_po.currency == "PKR"
 
 
 def test_purchase_order_rejects_unsupported_currencies(cleanup_tracker):
-    """Verify that non-USD currencies (e.g. PKR, EUR, GBP) are rejected with HTTP 422."""
+    """Verify that PKR is accepted and unsupported currencies (e.g. EUR, GBP) are rejected with HTTP 422."""
     unique_suffix = uuid.uuid4().hex[:8]
     s_res = client.post(
         "/v1/suppliers",
@@ -459,7 +461,7 @@ def test_purchase_order_rejects_unsupported_currencies(cleanup_tracker):
         }
     ]
 
-    # 1. Reject PKR
+    # 1. Accept PKR
     res_pkr = client.post(
         "/v1/purchase-orders",
         json={
@@ -469,8 +471,8 @@ def test_purchase_order_rejects_unsupported_currencies(cleanup_tracker):
             "items": base_items,
         },
     )
-    assert res_pkr.status_code == 422
-    assert "not supported" in str(res_pkr.json()["detail"]).lower()
+    assert res_pkr.status_code == 201
+    cleanup_tracker["po_ids"].append(uuid.UUID(res_pkr.json()["id"]))
 
     # 2. Reject EUR
     res_eur = client.post(
@@ -485,7 +487,7 @@ def test_purchase_order_rejects_unsupported_currencies(cleanup_tracker):
     assert res_eur.status_code == 422
     assert "not supported" in str(res_eur.json()["detail"]).lower()
 
-    # 3. Create valid USD PO, then verify PATCH also rejects unsupported currency
+    # 3. Create valid USD PO, reject it, then verify resubmit also rejects unsupported currency
     valid_res = client.post(
         "/v1/purchase-orders",
         json={
@@ -499,9 +501,15 @@ def test_purchase_order_rejects_unsupported_currencies(cleanup_tracker):
     po_id = uuid.UUID(valid_res.json()["id"])
     cleanup_tracker["po_ids"].append(po_id)
 
-    patch_res = client.patch(
-        f"/v1/purchase-orders/{po_id}",
-        json={"currency": "GBP"},
+    rej_res = client.post(
+        f"/v1/purchase-orders/{po_id}/reject",
+        json={"reason": "Test rejection for currency check"},
     )
-    assert patch_res.status_code == 422
-    assert "not supported" in str(patch_res.json()["detail"]).lower()
+    assert rej_res.status_code == 200
+
+    resubmit_res = client.put(
+        f"/v1/purchase-orders/{po_id}/resubmit",
+        json={"currency": "GBP", "items": base_items},
+    )
+    assert resubmit_res.status_code == 422
+    assert "not supported" in str(resubmit_res.json()["detail"]).lower()

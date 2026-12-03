@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -113,8 +113,8 @@ class PurchaseOrderItemResponse(BaseModel):
 
 
 
-SUPPORTED_CURRENCIES = {"USD"}
-DEFAULT_CURRENCY = "USD"
+SUPPORTED_CURRENCIES = {"PKR", "USD"}
+DEFAULT_CURRENCY = "PKR"
 
 
 class PurchaseOrderCreate(BaseModel):
@@ -176,6 +176,45 @@ class PurchaseOrderUpdate(BaseModel):
         return v
 
 
+class PurchaseOrderReviewResponse(BaseModel):
+    id: uuid.UUID
+    purchase_order_id: uuid.UUID
+    revision_number: int
+    action: str
+    actor_email: str
+    actor_name: Optional[str] = None
+    actor_role: str
+    notes: Optional[str] = None
+    snapshot_data: Optional[Dict[str, Any]] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PurchaseOrderRejectRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=1000, description="Reason for rejecting the PO")
+
+
+class PurchaseOrderResubmitRequest(BaseModel):
+    supplier_id: Optional[uuid.UUID] = None
+    order_date: Optional[date] = None
+    currency: Optional[str] = Field(default=DEFAULT_CURRENCY, min_length=3, max_length=8)
+    items: List[PurchaseOrderItemCreate] = Field(..., min_length=1)
+    notes: Optional[str] = None
+
+    @field_validator("currency")
+    @classmethod
+    def validate_currency(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            s = v.strip().upper()
+            if s not in SUPPORTED_CURRENCIES:
+                raise ValueError(
+                    f"Currency '{s}' is not supported in MVP. Supported currencies: {', '.join(sorted(SUPPORTED_CURRENCIES))}"
+                )
+            return s
+        return v
+
+
 class PurchaseOrderResponse(BaseModel):
     id: uuid.UUID
     po_number: str
@@ -184,10 +223,17 @@ class PurchaseOrderResponse(BaseModel):
     total_amount: Decimal
     currency: str
     status: str
+    revision_number: int = 1
+    created_by: Optional[str] = None
+    case_id: Optional[uuid.UUID] = None
+    rejection_reason: Optional[str] = None
+    approved_by: Optional[str] = None
+    approved_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
     supplier: Optional[SupplierResponse] = None
     items: Optional[List[PurchaseOrderItemResponse]] = None
+    reviews: Optional[List[PurchaseOrderReviewResponse]] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -223,6 +269,7 @@ def normalize_document_type(doc_type: str) -> str:
 
 class DocumentResponse(BaseModel):
     id: uuid.UUID
+    case_id: Optional[uuid.UUID] = None
     document_type: str
     document_number: Optional[str] = None
     po_reference: Optional[str] = None
@@ -236,6 +283,20 @@ class DocumentResponse(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UploadDocumentResponse(DocumentResponse):
+    """Extended upload response that includes classifier and validation output."""
+
+    # Classifier prediction - present when content validation ran
+    classifier_predicted_type: Optional[str] = None
+    classifier_confidence: Optional[float] = None
+    type_match: Optional[bool] = None   # True = matches declared, False = mismatch, None = uncertain
+
+    # Soft warnings the UI should display (yellow banner)
+    validation_warnings: List[str] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -316,7 +377,7 @@ class ClassifyDocumentRequest(BaseModel):
 
 class HumanReviewRequest(BaseModel):
     actual_type: str = Field(..., min_length=1, max_length=32)
-    reviewer_id: str = Field(..., min_length=1, max_length=128)
+    reviewer_id: Optional[str] = Field(None, min_length=1, max_length=128)
     notes: Optional[str] = None
 
 
@@ -380,19 +441,19 @@ class CorrectionResponse(BaseModel):
 
 
 class ClaimReviewRequest(BaseModel):
-    reviewer_id: str = Field(..., min_length=1, max_length=128)
+    reviewer_id: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
 
 
 class ReleaseReviewRequest(BaseModel):
-    reviewer_id: str = Field(..., min_length=1, max_length=128)
+    reviewer_id: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
 
 
 class CorrectFieldRequest(BaseModel):
     field_name: str = Field(..., min_length=1, max_length=128)
     corrected_value: Any
-    corrected_by: str = Field(..., min_length=1, max_length=128)
+    corrected_by: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
     reason: Optional[str] = None
 
@@ -400,40 +461,40 @@ class CorrectFieldRequest(BaseModel):
 class CorrectLineItemRequest(BaseModel):
     line_item_index: int = Field(..., ge=0)
     item_updates: Dict[str, Any] = Field(..., min_length=1)
-    corrected_by: str = Field(..., min_length=1, max_length=128)
+    corrected_by: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
     reason: Optional[str] = None
 
 
 class AddLineItemRequest(BaseModel):
     line_item: Dict[str, Any] = Field(..., min_length=1)
-    corrected_by: str = Field(..., min_length=1, max_length=128)
+    corrected_by: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
     reason: Optional[str] = None
 
 
 class DeleteLineItemRequest(BaseModel):
     line_item_index: int = Field(..., ge=0)
-    corrected_by: str = Field(..., min_length=1, max_length=128)
+    corrected_by: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
     reason: Optional[str] = None
 
 
 class ApproveVerificationRequest(BaseModel):
-    reviewer_id: str = Field(..., min_length=1, max_length=128)
+    reviewer_id: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
     notes: Optional[str] = None
 
 
 class RejectVerificationRequest(BaseModel):
-    reviewer_id: str = Field(..., min_length=1, max_length=128)
+    reviewer_id: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
     reason: str = Field(..., min_length=1)
     notes: Optional[str] = None
 
 
 class ResubmitVerificationRequest(BaseModel):
-    actor_id: str = Field(..., min_length=1, max_length=128)
+    actor_id: Optional[str] = Field(None, min_length=1, max_length=128)
     expected_version: int = Field(..., ge=1)
     reason: Optional[str] = None
 
@@ -677,3 +738,149 @@ class ReconciliationReportResponse(BaseModel):
     discrepancies: List[ReconciliationDiscrepancyResponse] = []
     financial_impact_by_currency: Dict[str, Decimal] = {}
     total_amount_at_risk: Decimal
+
+
+# ==============================================================================
+# Authentication & user management (MVP RBAC)
+# ==============================================================================
+
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    full_name: str
+    role: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    last_login_at: Optional[datetime] = None
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class UserCreateRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    full_name: str = Field(..., min_length=1, max_length=255)
+    role: str = Field(..., min_length=2, max_length=16)  # "PO" is 2 chars
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class UserUpdateRequest(BaseModel):
+    role: Optional[str] = Field(None, min_length=2, max_length=16)
+    is_active: Optional[bool] = None
+    full_name: Optional[str] = Field(None, min_length=1, max_length=255)
+    password: Optional[str] = Field(None, min_length=8, max_length=128)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+
+class CaseDocumentResponse(DocumentResponse):
+    verification_status: Optional[str] = None
+    extraction_id: Optional[uuid.UUID] = None
+    extraction_status: Optional[str] = None
+    has_extraction: bool = False
+    can_review: bool = False
+    fields: Optional[Dict[str, Any]] = None
+    line_items: Optional[List[Dict[str, Any]]] = None
+
+
+class CaseReviewClaimResponse(BaseModel):
+    id: uuid.UUID
+    case_id: uuid.UUID
+    case_number: Optional[str] = None
+    case_name: Optional[str] = None
+    case_status: Optional[str] = None
+    document_id: Optional[uuid.UUID] = None
+    document_type: Optional[str] = None
+    document_number: Optional[str] = None
+    reason: str
+    status: str
+    requested_by_email: str
+    requested_by_name: str
+    requested_by_role: str
+    reviewed_by_email: Optional[str] = None
+    reviewed_at: Optional[datetime] = None
+    review_note: Optional[str] = None
+    consumed_at: Optional[datetime] = None
+    created_at: datetime
+    can_decide: bool = False
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CaseAuditEventResponse(BaseModel):
+    id: uuid.UUID
+    action: str
+    actor_email: str
+    actor_name: str
+    actor_role: str
+    details: Optional[Dict[str, Any]] = None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CasePermissionsResponse(BaseModel):
+    can_reconcile: bool = False
+    can_review_again: bool = False
+    can_close_case: bool = False
+    can_close_as_is: bool = False
+    can_request_review: bool = False
+    can_decide_review_claim: bool = False
+    deletable_document_ids: List[uuid.UUID] = Field(default_factory=list)
+
+
+class CaseResponse(BaseModel):
+    id: uuid.UUID
+    case_number: str
+    name: str
+    po_number: Optional[str] = None
+    status: str
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+    closed_at: Optional[datetime] = None
+    closed_by: Optional[str] = None
+    close_reason: Optional[str] = None
+    close_mode: Optional[str] = None
+    documents: List[CaseDocumentResponse] = Field(default_factory=list)
+    latest_reconciliation: Optional[ReconciliationRunResponse] = None
+    latest_claim: Optional[CaseReviewClaimResponse] = None
+    active_claim: Optional[CaseReviewClaimResponse] = None
+    claims: List[CaseReviewClaimResponse] = Field(default_factory=list)
+    audit_events: List[CaseAuditEventResponse] = Field(default_factory=list)
+    permissions: CasePermissionsResponse = Field(default_factory=CasePermissionsResponse)
+
+
+class CaseReviewClaimCreateRequest(BaseModel):
+    document_id: uuid.UUID
+    reason: str = Field(..., min_length=5, max_length=2000)
+
+
+class CaseReviewClaimDecisionRequest(BaseModel):
+    decision: Literal["APPROVED", "REJECTED"]
+    review_note: Optional[str] = Field(None, max_length=2000)
+
+
+class CaseCloseRequest(BaseModel):
+    reason: Optional[str] = Field(None, max_length=2000)
+
+
+class CaseActionResponse(BaseModel):
+    outcome: str
+    message: str
+    run_id: Optional[uuid.UUID] = None
+    run_status: Optional[str] = None
+    review_documents: List[CaseDocumentResponse] = Field(default_factory=list)
+
+class CaseDocumentDeleteResponse(BaseModel):
+    document_id: uuid.UUID
+    case_id: uuid.UUID
+    case_status: str
+    consumed_claim_id: Optional[uuid.UUID] = None

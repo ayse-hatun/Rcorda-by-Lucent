@@ -1,0 +1,11 @@
+{
+  "threshold": 0.7412825103109613,
+  "classes": [
+    "CREDIT_NOTE",
+    "DC",
+    "GRN",
+    "INVOICE",
+    "OTHER",
+    "PO"
+  ]
+}

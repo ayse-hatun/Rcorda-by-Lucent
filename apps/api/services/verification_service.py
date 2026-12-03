@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
+import re
 import uuid
 
 from sqlalchemy import desc, select
@@ -224,7 +225,8 @@ class DocumentVerificationService:
         # Validate monetary or currency constraints
         if field_key in MONETARY_FIELDS and corrected_value is not None:
             try:
-                dec_val = Decimal(str(corrected_value).replace("$", "").replace(",", "").strip())
+                clean_amt = re.sub(r"(?i)(?:Rs\.?|PKR|[$£€¥₹,])", "", str(corrected_value)).strip()
+                dec_val = Decimal(clean_amt)
                 if dec_val < 0:
                     raise InvalidCorrectionError(f"Monetary field '{field_key}' cannot be negative ({dec_val}).")
                 formatted_value = str(dec_val)
@@ -232,9 +234,12 @@ class DocumentVerificationService:
                 raise InvalidCorrectionError(f"Invalid monetary value '{corrected_value}' for field '{field_key}'.")
         elif field_key == "currency" and corrected_value is not None:
             code = str(corrected_value).strip().upper()
-            if code not in ("USD", "$"):
-                raise InvalidCorrectionError(f"Unsupported currency '{code}'. Recorda MVP supports USD only.")
-            formatted_value = "USD"
+            if code in ("PKR", "RS", "RS.", "RUPEE", "RUPEES"):
+                formatted_value = "PKR"
+            elif code in ("USD", "$", "US$"):
+                formatted_value = "USD"
+            else:
+                raise InvalidCorrectionError(f"Unsupported currency '{code}'. Recorda supports PKR and USD.")
         else:
             formatted_value = corrected_value
 
@@ -465,6 +470,23 @@ class DocumentVerificationService:
 
         self.db.commit()
         self.db.refresh(verification)
+
+        # Run matching automatically now that verified data is authoritative.
+        # Non-fatal: a matching failure must never fail the approval itself.
+        try:
+            from apps.api.services.matching_service import DocumentMatchingService
+
+            DocumentMatchingService(self.db).match_document(
+                verification.document_id, actor="AUTO"
+            )
+        except Exception:
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "Auto-matching after approval failed for document %s",
+                verification.document_id,
+            )
+
         return verification
 
     def reject_verification(

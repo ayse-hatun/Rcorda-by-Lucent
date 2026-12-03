@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from apps.api.models import (
@@ -39,68 +39,27 @@ class ReportingService:
         self.db = db
 
     def get_dashboard_metrics(self) -> Dict[str, Any]:
-        """Return dashboard counts derived exclusively from persisted records."""
-        return {
-            "total_suppliers": self._count(select(func.count()).select_from(Supplier)),
-            "total_purchase_orders": self._count(
-                select(func.count()).select_from(PurchaseOrder)
-            ),
-            "total_documents": self._count(
-                select(func.count()).select_from(Document)
-            ),
-            "documents_awaiting_review": self._count(
-                select(func.count(func.distinct(DocumentVerification.document_id))).where(
-                    DocumentVerification.status.in_(AWAITING_REVIEW_STATUSES)
-                )
-            ),
-            "open_exceptions": self._count(
-                select(func.count()).select_from(ReconciliationException).where(
-                    ReconciliationException.status.in_(OPEN_EXCEPTION_STATUSES)
-                )
-            ),
-            "resolved_exceptions": self._count(
-                select(func.count()).select_from(ReconciliationException).where(
-                    ReconciliationException.status.in_(RESOLVED_EXCEPTION_STATUSES)
-                )
-            ),
-            "late_deliveries": self._count(
-                select(
-                    func.count(func.distinct(PgDeliverySchedule.schedule_id))
-                )
-                .select_from(PgQuantityAllocation)
-                .join(
-                    PgSourceDocumentLine,
-                    and_(
-                        PgSourceDocumentLine.document_type
-                        == PgQuantityAllocation.source_document_type,
-                        PgSourceDocumentLine.document_id
-                        == PgQuantityAllocation.source_document_id,
-                        PgSourceDocumentLine.line_item_id
-                        == PgQuantityAllocation.source_line_item_id,
-                    ),
-                )
-                .join(
-                    PgDeliverySchedule,
-                    PgQuantityAllocation.schedule_id
-                    == PgDeliverySchedule.schedule_id,
-                )
-                .where(
-                    PgQuantityAllocation.allocation_type == "RECEIPT",
-                    PgSourceDocumentLine.evidence_date
-                    > PgDeliverySchedule.expected_delivery_date,
-                )
-            ),
-            "partial_deliveries": self._count(
-                select(func.count()).select_from(PgDeliverySchedule).where(
-                    PgDeliverySchedule.status == "PARTIALLY_FULFILLED"
-                )
-            ),
-            "financial_discrepancies": self._count(
-                select(func.count())
-                .select_from(ReconciliationDiscrepancy)
-                .where(ReconciliationDiscrepancy.amount_at_risk > 0)
-            ),
-        }
+        """Return dashboard counts derived exclusively from persisted records.
+        Executes a single combined query to eliminate 9 sequential WAN round trips.
+        """
+        stmt = text("""
+            SELECT
+              (SELECT count(*) FROM suppliers) AS total_suppliers,
+              (SELECT count(*) FROM purchase_orders) AS total_purchase_orders,
+              (SELECT count(*) FROM documents) AS total_documents,
+              (SELECT count(DISTINCT document_id) FROM document_verifications WHERE status IN ('PENDING_REVIEW', 'IN_REVIEW', 'RESUBMITTED')) AS documents_awaiting_review,
+              (SELECT count(*) FROM reconciliation_exceptions WHERE status IN ('OPEN', 'UNDER_REVIEW', 'REOPENED')) AS open_exceptions,
+              (SELECT count(*) FROM reconciliation_exceptions WHERE status = 'RESOLVED') AS resolved_exceptions,
+              (SELECT count(DISTINCT s.schedule_id)
+               FROM quantity_allocations a
+               JOIN source_document_lines l ON l.document_type = a.source_document_type AND l.document_id = a.source_document_id AND l.line_item_id = a.source_line_item_id
+               JOIN delivery_schedules s ON a.schedule_id = s.schedule_id
+               WHERE a.allocation_type = 'RECEIPT' AND l.evidence_date > s.expected_delivery_date) AS late_deliveries,
+              (SELECT count(*) FROM delivery_schedules WHERE status = 'PARTIALLY_FULFILLED') AS partial_deliveries,
+              (SELECT count(*) FROM reconciliation_discrepancies WHERE amount_at_risk > 0) AS financial_discrepancies
+        """)
+        row = self.db.execute(stmt).mappings().one()
+        return dict(row)
 
     def list_exceptions(
         self,
@@ -186,7 +145,7 @@ class ReportingService:
         total_amount_at_risk = Decimal("0.0000")
         for discrepancy in run.discrepancies:
             amount = discrepancy.amount_at_risk or Decimal("0.0000")
-            currency = discrepancy.currency or "USD"
+            currency = discrepancy.currency or "PKR"
             financial_impact[currency] = (
                 financial_impact.get(currency, Decimal("0.0000")) + amount
             )

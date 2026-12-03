@@ -1,9 +1,11 @@
 from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 import uuid
 
+from apps.api.auth.deps import get_current_user
+from apps.api.auth.roles import ensure_exception_access
 from packages.domain.models import (
     ExceptionCase,
     ExceptionStatus,
@@ -16,6 +18,7 @@ from packages.domain.models import (
     LineItem,
 )
 from packages.reconciliation.engine import ReconciliationEngine
+from apps.api.models import User
 
 router = APIRouter()
 engine = ReconciliationEngine()
@@ -111,10 +114,15 @@ def get_exception(exception_id: str):
 
 
 @router.post("/{exception_id}/resolve", response_model=ExceptionCase)
-def resolve_exception(exception_id: str, req: ResolveExceptionRequest):
+def resolve_exception(
+    exception_id: str,
+    req: ResolveExceptionRequest,
+    user: User = Depends(get_current_user),
+):
     case = next((e for e in MOCK_EXCEPTIONS if e.id.upper() == exception_id.upper()), None)
     if not case:
         raise HTTPException(status_code=404, detail=f"Exception Case {exception_id} not found.")
+    ensure_exception_access(user, case.type.value, case.owner_department)
 
     case.resolution_state = req.resolution_state
     case.resolution_note = req.resolution_note
