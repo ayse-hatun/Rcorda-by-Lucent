@@ -1,0 +1,38 @@
+# Production Dockerfile for Recorda FastAPI backend (and optional worker)
+FROM python:3.14-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app:/app/packages
+
+WORKDIR /app
+
+# System libraries needed by PyMuPDF, RapidOCR/OpenCV/ONNXRuntime, and psycopg
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+    libgomp1 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt ./
+RUN pip install --upgrade pip && pip install -r requirements.txt
+
+COPY apps ./apps
+COPY packages ./packages
+COPY migrations ./migrations
+COPY alembic.ini ./
+COPY worker.py ./
+COPY deploy/aws/entrypoint-api.sh ./entrypoint-api.sh
+
+RUN chmod +x /app/entrypoint-api.sh \
+    && mkdir -p /app/data/storage
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+
+ENTRYPOINT ["/app/entrypoint-api.sh"]
+CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

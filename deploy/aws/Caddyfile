@@ -1,0 +1,15 @@
+# Caddy reverse proxy for Recorda
+# - Leave DOMAIN unset (defaults to :80) to serve over your EC2 Public IP on HTTP.
+# - Set DOMAIN=your-domain.com in .env.aws to enable automatic Let's Encrypt HTTPS.
+{$DOMAIN::80} {
+    encode gzip zstd
+
+    # Allow large PDF/image document uploads
+    request_body {
+        max_size 50MB
+    }
+
+    reverse_proxy web:3000 {
+        header_up X-Real-IP {remote_host}
+    }
+}

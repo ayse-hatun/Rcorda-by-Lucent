@@ -2,6 +2,7 @@
 const landingUrl = process.env.RECORDA_LANDING_INTERNAL_URL ?? "http://127.0.0.1:3001";
 
 const nextConfig = {
+  output: "standalone",
   reactStrictMode: true,
   // Aggressive fetch caching — avoids a Supabase round-trip on every click
   experimental: {

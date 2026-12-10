@@ -1,0 +1,137 @@
+# Production Docker Compose for AWS Free Tier (EC2 t2.micro / t3.micro)
+#
+# Default stack (leanest for 1 GB RAM Free Tier):
+#   - caddy (reverse proxy on :80 / :443)
+#   - web   (Next.js standalone frontend + /api proxy)
+#   - api   (FastAPI backend with inline background tasks & in-process cache)
+#   Uses external Amazon RDS PostgreSQL (or Supabase) + Amazon S3.
+#
+# Optional profiles if you want everything self-hosted on the EC2 instance:
+#   docker compose -f docker-compose.aws.yml --profile local-db --profile redis up -d --build
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: recorda-api
+    restart: unless-stopped
+    env_file:
+      - .env.aws
+    environment:
+      APP_ENV: production
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+      RUN_MIGRATIONS_ON_STARTUP: "true"
+      STORAGE_DIR: /app/data/storage
+    volumes:
+      - recorda-storage:/app/data/storage
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    container_name: recorda-web
+    restart: unless-stopped
+    env_file:
+      - .env.aws
+    environment:
+      NODE_ENV: production
+      API_INTERNAL_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: recorda-caddy
+    restart: unless-stopped
+    env_file:
+      - .env.aws
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+
+  # Optional: self-hosted Postgres on EC2 (only if not using RDS / Supabase)
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["local-db"]
+    container_name: recorda-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-recorda_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+      POSTGRES_DB: ${POSTGRES_DB:-recorda_db}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-recorda_user} -d ${POSTGRES_DB:-recorda_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Optional: Redis + background worker (only if not using BACKGROUND_TASK_MODE=inline)
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    container_name: recorda-redis
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    profiles: ["redis"]
+    container_name: recorda-worker
+    restart: unless-stopped
+    env_file:
+      - .env.aws
+    environment:
+      APP_ENV: production
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      STORAGE_DIR: /app/data/storage
+    volumes:
+      - recorda-storage:/app/data/storage
+    command: ["python", "worker.py", "--log-level", "INFO"]
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  recorda-storage:
+  postgres-data:
+  caddy-data:
+  caddy-config:
