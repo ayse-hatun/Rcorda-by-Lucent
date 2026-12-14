@@ -150,3 +150,5 @@ export function ResolveVisual() {
     </div>
   );
 }
+
+export { ReportExportVisual } from "./ReportExportVisual";

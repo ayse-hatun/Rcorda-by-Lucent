@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { wrap } from "./shared";
-import { MatchVisual, ReadVisual, ReconcileVisual, ResolveVisual, UploadVisual, VerifyVisual } from "./StepVisuals";
+import { MatchVisual, ReadVisual, ReconcileVisual, ReportExportVisual, ResolveVisual, UploadVisual, VerifyVisual } from "./StepVisuals";
 
 const STEPS = [
   { title: "Upload", body: "Drop in the original documents. They are kept untouched, always.", Visual: UploadVisual },
@@ -11,6 +11,7 @@ const STEPS = [
   { title: "Match", body: "Related documents are linked to the right order, including split deliveries.", Visual: MatchVisual },
   { title: "Reconcile", body: "Fixed business rules compare quantities, prices and references.", Visual: ReconcileVisual },
   { title: "Resolve", body: "Each exception carries its evidence and history until it's closed.", Visual: ResolveVisual },
+  { title: "Report & Export", body: "One click for an AI brief of what was found, one for an audit-ready Excel workbook.", Visual: ReportExportVisual },
 ];
 
 export default function HowItWorks() {
@@ -38,7 +39,7 @@ export default function HowItWorks() {
             From a pile of files to a decision
           </h2>
           <p className="mt-5 text-lg leading-relaxed text-muted">
-            Six steps, in order. Nothing moves forward until the step before it is settled.
+            Seven steps, in order. Nothing moves forward until the step before it is settled.
           </p>
         </div>
 
@@ -83,7 +84,7 @@ export default function HowItWorks() {
                   <span className="font-medium">{STEPS[active].title}</span>
                   <span className="mono-num text-faint">Step {active + 1} of {STEPS.length}</span>
                 </div>
-                <div className="relative h-[23rem] bg-panel-2 p-6 [background-image:radial-gradient(rgb(var(--line))_1px,transparent_1px)] [background-size:18px_18px]">
+                <div className="relative h-[29rem] bg-panel-2 p-6 [background-image:radial-gradient(rgb(var(--line))_1px,transparent_1px)] [background-size:18px_18px]">
                   {STEPS.map(({ title, Visual }, i) => (
                     <div
                       key={title}
